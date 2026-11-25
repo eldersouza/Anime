@@ -257,7 +257,8 @@ function Download-Video-Aria2c {
             "-j", "1",
             "-k", "$ChunkSize",
             "--user-agent=`"$FirefoxUserAgent`"",
-            "-o", "`"$OutputPath`"",
+            "-d", "`"$([System.IO.Path]::GetDirectoryName($OutputPath))`"",
+            "-o", "`"$([System.IO.Path]::GetFileName($OutputPath))`"",
             $VideoUrl
         )
 
