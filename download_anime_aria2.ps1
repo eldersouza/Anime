@@ -218,7 +218,7 @@ function Download-Video-Aria2c {
             "-j", "3",  # 3 downloads paralelos (uma temporada de cada vez)
             "-k", "$ChunkSize",
             "--user-agent=`"$FirefoxUserAgent`"",
-            "-o", $OutputPath,
+            "-o", "`"$OutputPath`"",
             $VideoUrl
         )
 
