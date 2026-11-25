@@ -203,33 +203,100 @@ function Get-HighestQualityVideoLink {
         $DecodedContent = ConvertFrom-UnicodeEscape -InputString $VideoContent
         $DecodedContent = ConvertFrom-HtmlEntities -InputString $DecodedContent
 
-        # Ordem de prioridade: maior qualidade primeiro (itag 22 = 720p MP4)
-        # Qualidades suportadas: 22=720p MP4, 18=360p MP4, 34=360p FLV, 5=240p FLV
-        $PreferredItags = @(22, 18, 34, 5)
+        # ========================================================================
+        # Descobrir TODOS os itags disponíveis na resposta do Blogger (dinâmico)
+        # Não se limita a uma lista fixa — detecta 1080p (itag 137), 4K (itag 138), etc.
+        # ========================================================================
+        $AvailableItags = @()
+        foreach ($m in [regex]::Matches($DecodedContent, '&itag=(\d+)')) {
+            $itagVal = $m.Groups[1].Value
+            if ($AvailableItags -notcontains $itagVal) {
+                $AvailableItags += $itagVal
+            }
+        }
 
-        foreach ($itag in $PreferredItags) {
+        if ($AvailableItags.Count -eq 0) {
+            Write-Warning "Nenhum itag de vídeo encontrado na resposta do Blogger para: $EpisodePageUrl"
+            return $null
+        }
+
+        # Mapa de prioridade de qualidade (menor número = maior prioridade / melhor qualidade)
+        # Valores comuns do YouTube/Google Video:
+        #   138 = 4K (2160p) MP4, 137 = 1080p MP4, 136 = 720p MP4 (DASH)
+        #   22  = 720p MP4, 18 = 360p MP4, 34 = 360p FLV, 5 = 240p FLV
+        $QualityRank = @{
+            "138" = 1;  # 4K
+            "137" = 2;  # 1080p
+            "136" = 3;  # 720p DASH
+            "22"  = 4;  # 720p MP4
+            "135" = 5;  # 480p DASH
+            "59"  = 6;  # 480p MP4
+            "35"  = 7;  # 480p FLV
+            "134" = 8;  # 360p DASH
+            "18"  = 9;  # 360p MP4
+            "34"  = 10; # 360p FLV
+            "43"  = 11; # 360p WebM
+            "133" = 12; # 240p DASH
+            "5"   = 13; # 240p FLV
+            "36"  = 14; # 240p 3GP
+            "17"  = 15; # 144p 3GP
+            "160" = 16; # 144p MP4 DASH
+        }
+
+        # Ordena itags disponíveis por qualidade (melhor primeiro)
+        # Itags não mapeados ficam por último, ordenados numericamente decrescente
+        $SortedItags = $AvailableItags | Sort-Object {
+            if ($QualityRank.ContainsKey($_)) {
+                $QualityRank[$_]
+            } else {
+                999 - [int]$_  # itag desconhecido: número maior = melhor tentativa
+            }
+        }
+
+        $VideoUrl = $null
+        $selectedItag = $null
+
+        foreach ($itag in $SortedItags) {
             $pattern = 'https://[^"]*googlevideo\.com/videoplayback\?[^"]*&itag=' + $itag + '[^"]*'
             $urlMatch = [regex]::Match($DecodedContent, $pattern)
 
             if ($urlMatch.Success) {
                 $VideoUrl = $urlMatch.Groups[0].Value
                 $VideoUrl = $VideoUrl.TrimEnd('"', ',', ']', '}', ' ')
-
-                $qualityLabel = switch ($itag) {
-                    22 { "720p MP4" }
-                    18 { "360p MP4" }
-                    34 { "360p FLV" }
-                    5  { "240p FLV" }
-                    default { "itag $itag" }
-                }
-
-                Write-Host "    Encontrada qualidade: $qualityLabel (itag $itag)" -ForegroundColor Green
-                return $VideoUrl
+                $selectedItag = $itag
+                break
             }
         }
 
-        Write-Warning "Não foi possível encontrar vídeo para: $EpisodePageUrl"
-        return $null
+        if (-not $VideoUrl) {
+            Write-Warning "Não foi possível extrair URL de vídeo para nenhum itag disponível em: $EpisodePageUrl"
+            return $null
+        }
+
+        # Label legível para exibição
+        $qualityLabel = switch ($selectedItag) {
+            "138" { "4K (2160p) MP4" }
+            "137" { "1080p MP4" }
+            "136" { "720p MP4 (DASH)" }
+            "22"  { "720p MP4" }
+            "135" { "480p MP4 (DASH)" }
+            "59"  { "480p MP4" }
+            "35"  { "480p FLV" }
+            "134" { "360p MP4 (DASH)" }
+            "18"  { "360p MP4" }
+            "34"  { "360p FLV" }
+            "43"  { "360p WebM" }
+            "133" { "240p MP4 (DASH)" }
+            "5"   { "240p FLV" }
+            "36"  { "240p 3GP" }
+            "17"  { "144p 3GP" }
+            "160" { "144p MP4 (DASH)" }
+            default { "itag $selectedItag" }
+        }
+
+        Write-Host "    Itags disponíveis: $($AvailableItags -join ', ')" -ForegroundColor Gray
+        Write-Host "    Qualidade selecionada: $qualityLabel (itag $selectedItag)" -ForegroundColor Green
+        return $VideoUrl
     }
     catch {
         Write-Error "Erro ao processar $EpisodePageUrl : $_"
