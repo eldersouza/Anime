@@ -188,7 +188,7 @@ function Download-Video-Aria2c {
         # -x: conexões por servidor
         # -j: jobs paralelos
         # -k: tamanho do chunk
-        # --http-user-agent: user agent
+        # --user-agent: user agent
         # -o: arquivo de saída
         $aria2cPath = Get-Command aria2c -ErrorAction Stop | Select-Object -ExpandProperty Source
 
@@ -196,10 +196,10 @@ function Download-Video-Aria2c {
             "-x", $ConnectionsPerServer.ToString(),
             "-j", "3",  # 3 downloads paralelos (uma temporada de cada vez)
             "-k", "$ChunkSize",
-            "--http-user-agent=`"$FirefoxUserAgent`"",
+            "--user-agent=$FirefoxUserAgent",
             "-o", $OutputPath,
             $VideoUrl
-        ) -join " "
+        )
 
         $startParams = @{
             FilePath = $aria2cPath
