@@ -217,7 +217,7 @@ function Download-Video-Aria2c {
             "-x", $ConnectionsPerServer.ToString(),
             "-j", "3",  # 3 downloads paralelos (uma temporada de cada vez)
             "-k", "$ChunkSize",
-            "--user-agent=$FirefoxUserAgent",
+            "--user-agent=`"$FirefoxUserAgent`"",
             "-o", $OutputPath,
             $VideoUrl
         )
