@@ -203,7 +203,9 @@ function Get-HighestQualityVideoLink {
         $DecodedContent = ConvertFrom-UnicodeEscape -InputString $VideoContent
         $DecodedContent = ConvertFrom-HtmlEntities -InputString $DecodedContent
 
-        $PreferredItags = @(18, 34, 5)
+        # Ordem de prioridade: maior qualidade primeiro (itag 22 = 720p MP4)
+        # Qualidades suportadas: 22=720p MP4, 18=360p MP4, 34=360p FLV, 5=240p FLV
+        $PreferredItags = @(22, 18, 34, 5)
 
         foreach ($itag in $PreferredItags) {
             $pattern = 'https://[^"]*googlevideo\.com/videoplayback\?[^"]*&itag=' + $itag + '[^"]*'
@@ -214,6 +216,7 @@ function Get-HighestQualityVideoLink {
                 $VideoUrl = $VideoUrl.TrimEnd('"', ',', ']', '}', ' ')
 
                 $qualityLabel = switch ($itag) {
+                    22 { "720p MP4" }
                     18 { "360p MP4" }
                     34 { "360p FLV" }
                     5  { "240p FLV" }
