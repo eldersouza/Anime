@@ -1,1 +1,7 @@
--e "node_modules/\n.env\n.DS_Store" 
+node_modules/
+.env
+.DS_Store
+
+# Diretório do tema (criado dinamicamente pelo script, não deve ser versionado)
+fukigen na mononokean/
+*.Tema/
