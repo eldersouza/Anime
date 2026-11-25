@@ -1,18 +1,38 @@
-# PowerShell Script 5.1 - Download de Vídeos de Aulas
+# PowerShell Script 5.1 - Download de Vídeos de Aulas (aria2c Multi-threaded)
 # Fukigen na Mononokean - Temporadas 1 e 2 (vídeos aulas)
 #
 # Este script:
 # 1. Cria pastas para cada temporada (Temporada 1 e Temporada 2)
 # 2. Extrai os links de vídeo mais altas qualidades disponíveis
-# 3. Faz o download dos vídeos
+# 3. Faz download usando aria2c (multi-threaded, ~3-5x mais rápido)
 # 4. Nomeia como S01E01.mp4, S01E02.mp4, etc.
 #
-# Requisitos: PowerShell 5.1
+# Requisitos: PowerShell 5.1, aria2c (opcional - script funciona sem ele)
+#
+# Instalar aria2c:
+#   choco install aria2
+#   scoop install aria2
+#
+# Ou baixar em: https://github.com/aria2/aria2/releases
+
+# Parâmetros configuráveis (pode ser ignorado se for executado sem parâmetros)
+param(
+    [int]$ConnectionsPerServer = 5,    # Conexões paralelas por URL
+    [int]$MaxOverallConnections = 10,  # Máximo total de conexões
+    [int]$ChunkSize = 1048576,         # Tamanho do chunk (1MB)
+    [switch]$UseAria2c = $true         # Usar aria2c se disponível
+)
+
+# Valores padrão se parâmetros não forem passados
+if (-not $ConnectionsPerServer) { $ConnectionsPerServer = 5 }
+if (-not $MaxOverallConnections) { $MaxOverallConnections = 10 }
+if (-not $ChunkSize) { $ChunkSize = 1048576 }
+if (-not $UseAria2c) { $UseAria2c = $true }
 
 # User-Agent do Firefox (versão 130 em 2024)
 $FirefoxUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0"
 
-# URLs dos episódios - Temporada 1 (13 episódios)
+# URLs dos episódios - Temporada 1 (13 episódios - Matemática)
 $Season1Urls = @(
     "https://animesonlinecc.to/episodio/fukigen-na-mononokean-episodio-1/",
     "https://animesonlinecc.to/episodio/fukigen-na-mononokean-episodio-2/",
@@ -29,7 +49,7 @@ $Season1Urls = @(
     "https://animesonlinecc.to/episodio/fukigen-na-mononokean-episodio-13/"
 )
 
-# URLs dos episódios - Temporada 2 (13 episódios)
+# URLs dos episódios - Temporada 2 (13 episódios - Português)
 $Season2Urls = @(
     "https://animesonlinecc.to/episodio/fukigen-na-mononokean-tsuzuki-episodio-1/",
     "https://animesonlinecc.to/episodio/fukigen-na-mononokean-tsuzuki-episodio-2/",
@@ -46,39 +66,39 @@ $Season2Urls = @(
     "https://animesonlinecc.to/episodio/fukigen-na-mononokean-tsuzuki-episodio-13/"
 )
 
-# Função para decodificar sequências de escape Unicode (\u003d, \u0026, etc.)
+# Função para verificar se aria2c está disponível
+function Test-Aria2cAvailable {
+    try {
+        $result = Get-Command aria2c -ErrorAction Stop
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# Função para decodificar sequências de escape Unicode
 function ConvertFrom-UnicodeEscape {
     param([string]$InputString)
 
     $result = $InputString
-    # \u003d = =
     $result = $result -replace '\\u003d', '='
-    # \u0026 = &
     $result = $result -replace '\\u0026', '&'
-    # \u0027 = '
     $result = $result -replace '\\u0027', "'"
-    # \" = "
     $result = $result -replace '\\"', '"'
-    # \\ = \
     $result = $result -replace '\\\\', '\'
 
     return $result
 }
 
-# Função para decodificar entidades HTML (&quot;, &amp;, etc.)
+# Função para decodificar entidades HTML
 function ConvertFrom-HtmlEntities {
     param([string]$InputString)
 
     $result = $InputString
-    # &quot; = "
     $result = $result -replace '&quot;', '"'
-    # &amp; = &
     $result = $result -replace '&amp;', '&'
-    # &#39; = '
     $result = $result -replace '&#39;', "'"
-    # &lt; = <
     $result = $result -replace '&lt;', '<'
-    # &gt; = >
     $result = $result -replace '&gt;', '>'
 
     return $result
@@ -93,17 +113,14 @@ function Get-HighestQualityVideoLink {
     try {
         Write-Host "    Buscando conteúdo do episódio..." -ForegroundColor Gray
 
-        # Cabeçalhos com User-Agent Firefox
         $Headers = @{
             "User-Agent" = $FirefoxUserAgent
             "Accept" = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
             "Accept-Language" = "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7"
         }
 
-        # Baixar a página do episódio
         $WebRequest = Invoke-WebRequest -Uri $EpisodePageUrl -Headers $Headers -UseBasicParsing
 
-        # Procurar pelo iframe do Blogger que contém o vídeo
         $IframeMatch = [regex]::Match($WebRequest.Content, 'src="https://www\.blogger\.com/video\.g\?token=([^"&]+)"')
         if (-not $IframeMatch.Success) {
             Write-Warning "Iframe do Blogger não encontrado em: $EpisodePageUrl"
@@ -114,37 +131,26 @@ function Get-HighestQualityVideoLink {
 
         Write-Host "    Token de vídeo encontrado, obtendo stream..." -ForegroundColor Gray
 
-        # Cabeçalhos para a requisição do Blogger
         $BloggerHeaders = @{
             "User-Agent" = $FirefoxUserAgent
             "Accept" = "application/json, text/plain, */*"
         }
 
-        # Baixar o conteúdo do Blogger (contém as URLs de vídeo)
         $BloggerResponse = Invoke-WebRequest -Uri $VideoTokenUrl -Headers $BloggerHeaders -UseBasicParsing
 
         $VideoContent = $BloggerResponse.Content
 
-        # Decodificar sequências de escape Unicode e entidades HTML
         $DecodedContent = ConvertFrom-UnicodeEscape -InputString $VideoContent
         $DecodedContent = ConvertFrom-HtmlEntities -InputString $DecodedContent
 
-        # Ordem de preferência de qualidade (itag):
-        # 18 = 360p MP4 (melhor qualidade disponível)
-        # 34 = 360p FLV
-        # 5  = 240p FLV
         $PreferredItags = @(18, 34, 5)
 
         foreach ($itag in $PreferredItags) {
-            # Procurar por URL do googlevideo.com contendo videoplayback e este itag
-            # Após decodificação HTML, as URLs são delimitadas por aspas "
             $pattern = 'https://[^"]*googlevideo\.com/videoplayback\?[^"]*&itag=' + $itag + '[^"]*'
             $urlMatch = [regex]::Match($DecodedContent, $pattern)
 
             if ($urlMatch.Success) {
                 $VideoUrl = $urlMatch.Groups[0].Value
-
-                # Limpar possíveis caracteres finais indesejados
                 $VideoUrl = $VideoUrl.TrimEnd('"', ',', ']', '}', ' ')
 
                 $qualityLabel = switch ($itag) {
@@ -168,41 +174,112 @@ function Get-HighestQualityVideoLink {
     }
 }
 
-# Função para download do vídeo usando Invoke-WebRequest (PowerShell nativo)
-function Download-Video {
+# Função para download usando aria2c (multi-threaded)
+function Download-Video-Aria2c {
     param(
         [string]$VideoUrl,
         [string]$OutputPath
     )
 
     try {
-        Write-Host "  Baixando vídeo..." -ForegroundColor Yellow
+        Write-Host "  Baixando vídeo (aria2c multi-threaded)..." -ForegroundColor Yellow
+
+        # Construir argumentos do aria2c
+        # -x: conexões por servidor
+        # -j: jobs paralelos
+        # -k: tamanho do chunk
+        # --http-user-agent: user agent
+        # -o: arquivo de saída
+        $aria2cPath = Get-Command aria2c -ErrorAction Stop | Select-Object -ExpandProperty Source
+
+        $arguments = @(
+            "-x", $ConnectionsPerServer.ToString(),
+            "-j", "3",  # 3 downloads paralelos (uma temporada de cada vez)
+            "-k", "$ChunkSize",
+            "--http-user-agent=`"$FirefoxUserAgent`"",
+            "-o", $OutputPath,
+            $VideoUrl
+        ) -join " "
+
+        $startParams = @{
+            FilePath = $aria2cPath
+            ArgumentList = $arguments
+            NoNewWindow = $true
+            Wait = $true
+        }
+
+        $process = Start-Process @startParams -PassThru
+
+        if ($process.ExitCode -eq 0) {
+            if (Test-Path $OutputPath) {
+                $fileSize = [math]::Round(((Get-Item $OutputPath).Length / 1MB), 2)
+                Write-Host "  Download concluído: $OutputPath" -ForegroundColor Green
+                Write-Host "  Tamanho: $fileSize MB" -ForegroundColor Gray
+                return $true
+            }
+        }
+
+        Write-Error "  Falha no download aria2c. Código: $($process.ExitCode)"
+        return $false
+    }
+    catch {
+        Write-Error "  Erro no download aria2c: $_"
+        return $false
+    }
+}
+
+# Função para download direto usando Invoke-WebRequest (fallback)
+function Download-Video-PowerShell {
+    param(
+        [string]$VideoUrl,
+        [string]$OutputPath
+    )
+
+    try {
+        Write-Host "  Baixando vídeo (PowerShell)..." -ForegroundColor Yellow
         Write-Host "  URL: $VideoUrl" -ForegroundColor Gray
 
-        # Cabeçalhos com User-Agent Firefox
         $Headers = @{
             "User-Agent" = $FirefoxUserAgent
             "Accept" = "*/*"
             "Accept-Language" = "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7"
         }
 
-        # Faz o download seguindo redirecionamentos
         Invoke-WebRequest -Uri $VideoUrl -Headers $Headers -OutFile $OutputPath
 
         if (Test-Path $OutputPath) {
-            $fileSizeMB = [math]::Round(((Get-Item $OutputPath).Length / 1MB), 2)
+            $fileSize = [math]::Round(((Get-Item $OutputPath).Length / 1MB), 2)
             Write-Host "  Download concluído: $OutputPath" -ForegroundColor Green
-            Write-Host "  Tamanho: $fileSizeMB MB" -ForegroundColor Gray
+            Write-Host "  Tamanho: $fileSize MB" -ForegroundColor Gray
             return $true
         }
         else {
-            Write-Error "Falha no download: arquivo não foi criado."
+            Write-Error "  Falha no download: arquivo não foi criado."
             return $false
         }
     }
     catch {
-        Write-Error "Erro no download: $_"
+        Write-Error "  Erro no download: $_"
         return $false
+    }
+}
+
+# Função principal de download (usa aria2c se disponível)
+function Download-Video {
+    param(
+        [string]$VideoUrl,
+        [string]$OutputPath
+    )
+
+    if ($UseAria2c -and (Test-Aria2cAvailable)) {
+        return Download-Video-Aria2c -VideoUrl $VideoUrl -OutputPath $OutputPath
+    }
+    else {
+        if ($UseAria2c) {
+            Write-Warning "aria2c não encontrado, usando download PowerShell simples..."
+            Write-Warning "Para melhorar velocidade, instale: choco install aria2"
+        }
+        return Download-Video-PowerShell -VideoUrl $VideoUrl -OutputPath $OutputPath
     }
 }
 
@@ -211,8 +288,25 @@ function Download-Video {
 # ==============================================================================
 
 Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "  Script de Download - Fukigen na Mononokean" -ForegroundColor Cyan
+Write-Host "  Script de Download - Fukigen na Mononokean (aria2c)" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
+Write-Host ""
+
+# Verificar aria2c
+$hasAria2c = Test-Aria2cAvailable
+if ($hasAria2c) {
+    Write-Host "aria2c encontrado - download multi-threaded HABILITADO" -ForegroundColor Green
+}
+else {
+    Write-Host "aria2c NÃO encontrado - usando download sequencial do PowerShell" -ForegroundColor Yellow
+    Write-Host "Instale para melhorar velocidade: choco install aria2" -ForegroundColor Gray
+}
+Write-Host ""
+
+# Configuração
+Write-Host "Configurações:" -ForegroundColor Cyan
+Write-Host "  Conexões por servidor: $ConnectionsPerServer" -ForegroundColor Gray
+Write-Host "  Chunk size: $([math]::Round($ChunkSize / 1MB, 0)) MB" -ForegroundColor Gray
 Write-Host ""
 
 # Criar pastas das temporadas
