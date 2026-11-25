@@ -66,14 +66,31 @@ $Season2Urls = @(
     "https://animesonlinecc.to/episodio/fukigen-na-mononokean-tsuzuki-episodio-13/"
 )
 
+# Função para obter o caminho completo do aria2c (incluindo caminhos do Chocolatey)
+function Get-Aria2cPath {
+    try {
+        $cmd = Get-Command aria2c -ErrorAction Stop
+        return $cmd.Source
+    } catch {
+        # Verificar caminhos comuns do Chocolatey (às vezes não estão no PATH da sessão)
+        $chocolateyPaths = @(
+            "C:\ProgramData\chocolatey\bin\aria2c.exe",
+            "C:\ProgramData\chocolatey\lib\aria2\tools\aria2-*-win-64bit-build1\aria2c.exe"
+        )
+        foreach ($path in $chocolateyPaths) {
+            $matches = Get-Item $path -ErrorAction SilentlyContinue
+            if ($matches) {
+                return $matches.FullName
+            }
+        }
+        return $null
+    }
+}
+
 # Função para verificar se aria2c está disponível
 function Test-Aria2cAvailable {
-    try {
-        $result = Get-Command aria2c -ErrorAction Stop
-        return $true
-    } catch {
-        return $false
-    }
+    $path = Get-Aria2cPath
+    return ($path -ne $null)
 }
 
 # Função para decodificar sequências de escape Unicode
@@ -190,7 +207,11 @@ function Download-Video-Aria2c {
         # -k: tamanho do chunk
         # --user-agent: user agent
         # -o: arquivo de saída
-        $aria2cPath = Get-Command aria2c -ErrorAction Stop | Select-Object -ExpandProperty Source
+        $aria2cPath = Get-Aria2cPath
+        if (-not $aria2cPath) {
+            Write-Error "  aria2c não encontrado."
+            return $false
+        }
 
         $arguments = @(
             "-x", $ConnectionsPerServer.ToString(),
