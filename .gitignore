@@ -3,5 +3,5 @@ node_modules/
 .DS_Store
 
 # Diretório do tema (criado dinamicamente pelo script, não deve ser versionado)
-fukigen na mononokean/
+instruções.txt
 *.Tema/
