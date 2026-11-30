@@ -5,3 +5,4 @@ node_modules/
 # Diretório do tema (criado dinamicamente pelo script, não deve ser versionado)
 instruções.txt
 *.Tema/
+*.mp4
