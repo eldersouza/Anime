@@ -113,3 +113,189 @@ $BaseDir = Get-Location
 # Configurações de download direto (aria2c)
 $ConnectionsPerServer = $parallelLimit # Conexões paralelas por URL (aria2c -x), alinhado a -parallelLimit
 $ChunkSize = 1048576                   # Tamanho do chunk (1 MB)
+
+# ==============================================================================
+# RESOLUÇÃO E NORMALIZAÇÃO DE PARÂMETROS
+# ==============================================================================
+# Estas funções ficam no principal porque conhecem as regras de cada site.
+# Avisos/erros serão roteados por Write-Log na Etapa 5.
+#
+# Retorna 'AnimesOnlineCC' ou 'AnimesDigital':
+#   - -Site diferente de 'Auto' tem prioridade (override manual);
+#   - caso contrário, detecta pelo host da URL.
+function Resolve-Site {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Url,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Auto', 'AnimesOnlineCC', 'AnimesDigital')]
+        [string]$Site
+    )
+
+    if ($Site -ne 'Auto') {
+        return $Site
+    }
+
+    $hostName = $null
+    try {
+        $hostName = ([System.Uri]$Url).Host
+    }
+    catch {
+        # URL sem esquema (ex.: "animesonlinecc.to/anime/..."): extrai o host por regex
+        $hostMatch = [regex]::Match($Url, '^(?:https?://)?([^/:?#]+)', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        if ($hostMatch.Success) { $hostName = $hostMatch.Groups[1].Value }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($hostName)) {
+        throw "URL inválida informada (-URL): '$Url'."
+    }
+
+    $hostLower = $hostName.Trim().ToLowerInvariant()
+    if ($hostLower -eq 'animesonlinecc.to' -or $hostLower.EndsWith('.animesonlinecc.to')) {
+        return 'AnimesOnlineCC'
+    }
+    if ($hostLower -eq 'animesdigital.org' -or $hostLower.EndsWith('.animesdigital.org')) {
+        return 'AnimesDigital'
+    }
+
+    throw "Não foi possível detectar o site automaticamente pela URL '$Url'. Informe -Site (AnimesOnlineCC ou AnimesDigital)."
+}
+
+# Retorna [int] (temporada específica / 1 no AnimesDigital) ou 'All' (todas no AnimesOnlineCC)
+function Resolve-Temporada {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [string]$Site,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Temporada
+    )
+
+    $valor = $Temporada.Trim()
+
+    if ($Site -eq 'AnimesDigital') {
+        # O site não organiza temporadas na página: sempre grava em "Temporada 1"
+        if ($valor -ne '1') {
+            Write-Warning "O AnimesDigital não possui temporadas no site; o valor '$Temporada' foi convertido para 1 (pasta 'Temporada 1')."
+        }
+        return 1
+    }
+
+    # AnimesOnlineCC: número específico ou 'All'
+    if ($valor -ieq 'All') {
+        return 'All'
+    }
+    if ($valor -match '^\d+$') {
+        $numero = [int]$valor
+        if ($numero -lt 1) {
+            throw "Número de temporada inválido em -Temporada '$Temporada'. Informe um inteiro positivo ou 'All'."
+        }
+        return $numero
+    }
+
+    throw "Valor inválido em -Temporada '$Temporada'. Para AnimesOnlineCC informe um número (ex.: 1) ou 'All'."
+}
+
+# No AnimesOnlineCC o parâmetro é desprezado (download direto, sem pasta -TEMP).
+# Retorna $false para indicar "sem gestão de pasta -TEMP" nesse site.
+function Resolve-KeepTempDir {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [string]$Site,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$KeepTempDir
+    )
+
+    if ($Site -eq 'AnimesOnlineCC') {
+        return $false
+    }
+    return $KeepTempDir
+}
+
+# -LogFile exige -LogLevel Info ou Debug (não aceita None)
+function Test-ParametrosLog {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('None', 'Info', 'Debug')]
+        [string]$LogLevel,
+
+        [string]$LogFile
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($LogFile) -and $LogLevel -eq 'None') {
+        throw "O parâmetro -LogFile exige -LogLevel 'Info' ou 'Debug'; o valor 'None' não é aceito quando há arquivo de log."
+    }
+    return $true
+}
+
+# Avisa (sem abortar) quando o motor solicitado ainda não é usado pelo site
+function Test-DownloadEngineCompativel {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [string]$Site,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Segments', 'Aria2c')]
+        [string]$DownloadEngine
+    )
+
+    if ($Site -eq 'AnimesDigital' -and $DownloadEngine -eq 'Aria2c') {
+        Write-Warning "O AnimesDigital ainda não utiliza o motor 'Aria2c'; o download de segmentos seguirá em 'Segments'."
+    }
+}
+
+# Retorna caminhos-base. Para AnimesOnlineCC, TemporadaDir é $null até a descoberta das temporadas.
+function Resolve-CaminhosBase {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BaseDir,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Tema,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [string]$Site,
+
+        [int]$TemporadaNumero = 1
+    )
+
+    $temaDir = Join-Path $BaseDir $Tema
+    $temporadaDir = $null
+
+    if ($Site -eq 'AnimesDigital') {
+        $temporadaDir = Join-Path $temaDir 'Temporada 1'
+    }
+
+    return [pscustomobject]@{
+        TemaDir      = $temaDir
+        TemporadaDir = $temporadaDir
+    }
+}
+
+# ------------------------------------------------------------------------------
+# Aplicação da resolução de parâmetros (somente cálculo local, sem rede/downloads)
+# ------------------------------------------------------------------------------
+try {
+    Test-ParametrosLog -LogLevel $LogLevel -LogFile $LogFile | Out-Null
+
+    $SiteResolvido = Resolve-Site -Url $URL -Site $Site
+    $TemporadaResolvida = Resolve-Temporada -Site $SiteResolvido -Temporada $Temporada
+    $keepTempDirEfetivo = Resolve-KeepTempDir -Site $SiteResolvido -KeepTempDir $keepTempDir
+
+    Test-DownloadEngineCompativel -Site $SiteResolvido -DownloadEngine $DownloadEngine
+
+    $temporadaNumeroParaCaminho = if ($TemporadaResolvida -eq 'All') { 1 } else { [int]$TemporadaResolvida }
+    $CaminhosBase = Resolve-CaminhosBase -BaseDir $BaseDir -Tema $Tema -Site $SiteResolvido -TemporadaNumero $temporadaNumeroParaCaminho
+    $TemaDir = $CaminhosBase.TemaDir
+    $TemporadaDir = $CaminhosBase.TemporadaDir
+}
+catch {
+    Write-Error "Falha na validação dos parâmetros: $_"
+    exit 1
+}
