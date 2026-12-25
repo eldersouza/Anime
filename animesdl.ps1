@@ -670,3 +670,107 @@ function Invoke-AnimesOnlineCcDownload {
         Temporadas = $selecionadas.Count
     }
 }
+
+# ==============================================================================
+# MÓDULO ANIMESDIGITAL — Descoberta de episódios (Etapa 14)
+# ==============================================================================
+# Descobre episódios na página principal, preservando a lógica do animesdigital.ps1:
+#   - blockRegex de /video/a/<id>/;
+#   - numberRegexes para ler o número real do HTML (a direção dos IDs varia);
+#   - fallback pela ordem de aparição invertida quando o número não estiver visível;
+#   - remoção de duplicados por URL e ordenação por Episode.
+# Retorna objetos normalizados: { Url; Episode = [int]; NumeroTemporada = 1 }.
+function Obter-Episodios {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$UrlPrincipal
+    )
+
+    try {
+        Write-Log -Level Debug -Message "AnimesDigital: acessando página principal: $UrlPrincipal"
+
+        $webRequest = Invoke-WebRequest -Uri $UrlPrincipal -Headers (Get-Headers-AnimesDigital-Lista) -UseBasicParsing
+        $html = $webRequest.Content
+
+        $episodios = @()
+        $blockRegex = '<a[^>]*href="(https://animesdigital\.org/video/a/(\d+)/)"[^>]*>.*?</a>'
+        $numberRegexes = @(
+            '(?is)episode_list_episodes_num[^>]*>\s*(\d+)\s*<',
+            '(?is)<div[^>]*class="[^"]*title_anime[^"]*"[^>]*>[^<]*?(\d+)\s*</div>',
+            '(?is)(?:alt|title)="[^"]*Epis.{0,12}?(\d+)\s*"'
+        )
+
+        $epBlocks = @([regex]::Matches($html, $blockRegex, [System.Text.RegularExpressions.RegexOptions]::Singleline))
+        foreach ($block in $epBlocks) {
+            $url = $block.Groups[1].Value
+            $numeroEpisodio = 0
+
+            foreach ($pattern in $numberRegexes) {
+                $numberMatch = [regex]::Match($block.Value, $pattern)
+                if ($numberMatch.Success) {
+                    $numeroEpisodio = [int]$numberMatch.Groups[1].Value
+                    break
+                }
+            }
+
+            if ($numeroEpisodio -lt 1) { continue }
+
+            $episodios += [pscustomobject]@{
+                Url              = $url
+                Episode          = $numeroEpisodio
+                NumeroTemporada  = 1
+            }
+        }
+
+        # Fallback: se o HTML não trouxer o número visível, usar a ordem de aparição
+        # invertida (o site lista os episódios do mais novo para o mais antigo).
+        if ($episodios.Count -eq 0) {
+            $episodeFallback = 1
+            for ($i = $epBlocks.Count - 1; $i -ge 0; $i--) {
+                $episodios += [pscustomobject]@{
+                    Url             = $epBlocks[$i].Groups[1].Value
+                    Episode         = $episodeFallback
+                    NumeroTemporada = 1
+                }
+                $episodeFallback++
+            }
+        }
+
+        # Remover duplicados por URL e ordenar pelo número do episódio
+        $episodios = @($episodios | Group-Object Url | ForEach-Object {
+            $_.Group | Sort-Object Episode | Select-Object -First 1
+        } | Sort-Object Episode | ForEach-Object {
+            [pscustomobject]@{
+                Url             = $_.Url
+                Episode         = [int]$_.Episode
+                NumeroTemporada = 1
+            }
+        })
+
+        if ($episodios.Count -eq 0) {
+            Write-Log -Level Warn -Message 'AnimesDigital: nenhum episódio encontrado na página principal.'
+            return @()
+        }
+
+        Write-Log -Level Debug -Message "AnimesDigital: $($episodios.Count) episódio(s) descoberto(s)."
+        return $episodios
+    }
+    catch {
+        Write-Log -Level Error -Message "Erro ao acessar URL principal ($UrlPrincipal): $_"
+        return @()
+    }
+}
+
+# Caminho final de um episódio do AnimesDigital: sempre <TemporadaDir>\S01E<Episode>.mp4
+function Get-CaminhoEpisodioAnimesDigital {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$TemporadaDir,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 9999)]
+        [int]$Episode
+    )
+
+    return Join-Path $TemporadaDir (Get-NomeArquivoEpisodio -Temporada 1 -Episodio $Episode)
+}
