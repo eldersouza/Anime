@@ -261,3 +261,144 @@ function Write-Log {
         Write-Host $Message -ForegroundColor $cor
     }
 }
+
+# ==============================================================================
+# FUNÇÕES COMUNS — Etapa 6: dependências condicionais
+# ==============================================================================
+
+# Instala Chocolatey se necessário e garante que seu bin esteja no PATH da sessão
+function Instalar-Chocolatey {
+    try {
+        $null = Get-Command choco -ErrorAction Stop
+        Write-Log -Level Debug -Message "Chocolatey já está instalado."
+        return $true
+    }
+    catch {
+        Write-Log -Level Debug -Message "Chocolatey não encontrado. Instalando..."
+
+        $policy = Get-ExecutionPolicy -Scope CurrentUser
+        if ($policy -eq 'Restricted' -or $policy -eq 'Undefined' -or $policy -eq 'Undetermined') {
+            Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction SilentlyContinue
+        }
+
+        $installCmd = "Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))"
+        try {
+            powershell -NoProfile -ExecutionPolicy Bypass -Command $installCmd | Out-Null
+            Write-Log -Level Debug -Message "Chocolatey instalado com sucesso."
+        }
+        catch {
+            Write-Log -Level Error -Message "Falha ao instalar o Chocolatey: $_"
+            return $false
+        }
+
+        $chocoBin = 'C:\ProgramData\chocolatey\bin'
+        if ($env:Path -notlike "*$chocoBin*") {
+            $env:Path = "$chocoBin;$env:Path"
+        }
+        return $true
+    }
+}
+
+# Instala aria2c via Chocolatey se ainda não estiver disponível
+function Instalar-Aria2c {
+    try {
+        $null = Get-Command aria2c -ErrorAction Stop
+        Write-Log -Level Debug -Message "aria2c já está instalado."
+        return $true
+    }
+    catch {
+        Write-Log -Level Debug -Message "aria2c não encontrado. Instalando via Chocolatey..."
+        try {
+            choco install aria2 -y | Out-Null
+            Write-Log -Level Debug -Message "aria2c instalado com sucesso."
+            return $true
+        }
+        catch {
+            Write-Log -Level Error -Message "Falha ao instalar o aria2c: $_"
+            return $false
+        }
+    }
+}
+
+# Retorna o caminho do aria2c.exe (PATH ou pastas do Chocolatey), ou $null
+function Get-Aria2cPath {
+    try {
+        $cmd = Get-Command aria2c -ErrorAction Stop
+        return $cmd.Source
+    }
+    catch {
+        $chocolateyPaths = @(
+            'C:\ProgramData\chocolatey\bin\aria2c.exe',
+            'C:\ProgramData\chocolatey\lib\aria2\tools\aria2-*-win-64bit-build1\aria2c.exe'
+        )
+        foreach ($caminho in $chocolateyPaths) {
+            $itens = @(Get-Item $caminho -ErrorAction SilentlyContinue)
+            if ($itens.Count -gt 0) {
+                return $itens[0].FullName
+            }
+        }
+        return $null
+    }
+}
+
+function Test-Aria2cAvailable {
+    return ((Get-Aria2cPath) -ne $null)
+}
+
+function Test-FFmpegAvailable {
+    try {
+        $cmd = Get-Command ffmpeg -ErrorAction Stop
+        Write-Log -Level Debug -Message "FFmpeg encontrado: $($cmd.Source)"
+        return $true
+    }
+    catch {
+        Write-Log -Level Debug -Message "FFmpeg não encontrado no sistema."
+        return $false
+    }
+}
+
+function Test-CurlAvailable {
+    param([string]$CaminhoCurl = $CurlExe)
+
+    if (-not [string]::IsNullOrWhiteSpace($CaminhoCurl) -and (Test-Path -LiteralPath $CaminhoCurl -PathType Leaf)) {
+        return $true
+    }
+    return ($null -ne (Get-Command curl.exe -ErrorAction SilentlyContinue))
+}
+
+# Verifica/instala somente as dependências necessárias ao site e ao motor selecionados.
+# - AnimesOnlineCC: Chocolatey/aria2c para download direto; se indisponível, usa fallback PowerShell.
+# - AnimesDigital : curl.exe + FFmpeg obrigatórios (HLS/Segments); aria2c NÃO é usado agora.
+function Resolve-Dependencias {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [string]$Site,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Segments', 'Aria2c')]
+        [string]$DownloadEngine
+    )
+
+    if ($Site -eq 'AnimesOnlineCC') {
+        if (Instalar-Chocolatey) {
+            $null = Instalar-Aria2c
+        }
+        if (Test-Aria2cAvailable) {
+            Write-Log -Level Debug -Message "aria2c disponível: download direto multi-threaded habilitado."
+        }
+        else {
+            Write-Log -Level Debug -Message "aria2c indisponível: o download direto usará o fallback PowerShell."
+        }
+        return
+    }
+
+    # Fluxo HLS/Segments (AnimesDigital e futuros sites): não exige Chocolatey nem aria2c
+    if (-not (Test-CurlAvailable -CaminhoCurl $CurlExe)) {
+        throw "curl.exe não encontrado em '$CurlExe'. Verifique a instalação do Windows."
+    }
+    if (-not (Test-FFmpegAvailable)) {
+        throw "FFmpeg não encontrado. Instale o FFmpeg em https://ffmpeg.org/download.html e adicione-o ao PATH para baixar vídeos HLS."
+    }
+    Write-Log -Level Debug -Message "Dependências do fluxo de segmentos OK (curl.exe + FFmpeg)."
+}

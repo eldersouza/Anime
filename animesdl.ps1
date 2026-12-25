@@ -300,3 +300,14 @@ catch {
     Write-Log -Level Fatal -Message "Falha na validação dos parâmetros: $_"
     exit 1
 }
+
+# ------------------------------------------------------------------------------
+# Verificação condicional de dependências (Etapa 6)
+# ------------------------------------------------------------------------------
+try {
+    Resolve-Dependencias -Site $SiteResolvido -DownloadEngine $DownloadEngine
+}
+catch {
+    Write-Log -Level Fatal -Message "Dependência não atendida: $_"
+    exit 1
+}
