@@ -774,3 +774,170 @@ function Get-CaminhoEpisodioAnimesDigital {
 
     return Join-Path $TemporadaDir (Get-NomeArquivoEpisodio -Temporada 1 -Episodio $Episode)
 }
+
+# ==============================================================================
+# MÓDULO ANIMESDIGITAL — Extração da melhor playlist m3u8 (Etapa 15)
+# ==============================================================================
+# Seleciona a melhor playlist de uma lista de URLs via HEAD (curl), usando
+# Content-Range/Content-Length como bandwidth e a resolução da URL como
+# desempate: Sort-Object Bandwidth, ResolutionNumber -Descending.
+function Select-MelhorM3u8 {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$Urls,
+
+        [hashtable]$Headers
+    )
+
+    $urlsUnicas = @($Urls | Where-Object { $_ } | Select-Object -Unique)
+    if ($urlsUnicas.Count -eq 0) { return $null }
+
+    $allQualities = @()
+    foreach ($m3u8Url in $urlsUnicas) {
+        $bandwidth = 0
+        $resolution = 'unknown'
+        $resolutionNumber = 0
+
+        if ($m3u8Url -match '(\d{3,4})p\.m3u8') {
+            $resolution = $matches[1] + 'p'
+            $resolutionNumber = [int]$matches[1]
+        }
+        elseif ($m3u8Url -match '/(\d{3,4})/index\.m3u8') {
+            $resolution = $matches[1] + 'p'
+            $resolutionNumber = [int]$matches[1]
+        }
+
+        # HEAD request com os cabeçalhos completos para descobrir bandwidth/tamanho
+        try {
+            $headFile = Invoke-CurlToTempFile -Url $m3u8Url -Headers $Headers -Suffix '.head' -Head -TimeoutSec 10
+            if ($headFile) {
+                $headContent = Get-Content -LiteralPath $headFile -Raw -Encoding UTF8
+                Remove-Item -LiteralPath $headFile -ErrorAction SilentlyContinue
+
+                if ($headContent -match '(?im)^Content-Range:\s*bytes\s+\d+-(\d+)/(\d+)') {
+                    $bandwidth = [int]$matches[2]
+                }
+                elseif ($headContent -match '(?im)^Content-Length:\s*(\d+)') {
+                    $bandwidth = [int]$matches[1]
+                }
+            }
+        }
+        catch {
+            # HEAD falhou, mas a URL ainda pode ser válida
+        }
+
+        Write-Log -Level Debug -Message "AnimesDigital: candidato $resolution (bandwidth: $bandwidth) - $m3u8Url"
+        $allQualities += [pscustomobject]@{
+            Url              = $m3u8Url
+            Bandwidth        = $bandwidth
+            Resolution       = $resolution
+            ResolutionNumber = $resolutionNumber
+        }
+    }
+
+    $selected = $allQualities | Sort-Object Bandwidth, ResolutionNumber -Descending | Select-Object -First 1
+    Write-Log -Level Debug -Message "AnimesDigital: melhor qualidade selecionada: $($selected.Resolution) (bandwidth: $($selected.Bandwidth)) - $($selected.Url)"
+    return $selected.Url
+}
+
+# Extrai a melhor playlist m3u8 da página do episódio:
+#   - prioriza iframes api.anivideo.net/cdn > api.anivideo.net > outros;
+#   - exclui bg.mp4; usa curl para ler o HTML do player;
+#   - limpa escapes (\, \u0026, \u003d), descarta URL falsa/background;
+#   - preferência máxima por cdn-sv01.maximaimg.online;
+#   - retorna "manual" quando não encontra playlist automaticamente, $null em erro.
+function Obter-VideoM3u8 {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$EpisodePageUrl
+    )
+
+    try {
+        Write-Log -Level Debug -Message "AnimesDigital: buscando link de vídeo: $EpisodePageUrl"
+
+        $webRequest = Invoke-WebRequest -Uri $EpisodePageUrl -Headers (Get-Headers-AnimesDigital-Pagina -Referer $EpisodePageUrl) -UseBasicParsing
+        $html = $webRequest.Content
+
+        if ([string]::IsNullOrEmpty($html)) {
+            Write-Log -Level Warn -Message "Página do episódio veio vazia: $EpisodePageUrl"
+            return 'manual'
+        }
+
+        # Coleta TODOS os iframes, priorizando api.anivideo.net/cdn
+        $allIframes = [regex]::Matches($html, '<iframe[^>]*src="([^"]+)"')
+        $candidates = @()
+        foreach ($ifm in $allIframes) {
+            $src = [System.Net.WebUtility]::HtmlDecode($ifm.Groups[1].Value.Trim())
+            if ($src -match '^//') { $src = "https:$src" }
+            if ([string]::IsNullOrEmpty($src)) { continue }
+            if ($src -match 'bg\.mp4') { continue }
+            if (-not ($src -match '^https?://')) { continue }
+
+            if ($src -match 'api\.anivideo\.net/cdn/') { $priority = 0 }
+            elseif ($src -match 'api\.anivideo\.net') { $priority = 1 }
+            else { $priority = 2 }
+
+            $candidates += [pscustomobject]@{ Url = $src; Priority = $priority }
+        }
+
+        if ($candidates.Count -eq 0) {
+            Write-Log -Level Warn -Message "Iframe do player não encontrado em: $EpisodePageUrl"
+            return 'manual'
+        }
+
+        $candidates = @($candidates | Sort-Object Priority)
+        $m3u8Regex = 'https?:\\?\/\\?\/[^"''\s\}]+m3u8'
+        $cdnHeaders = Get-Headers-AnimesDigital-Cdn
+        $allValidM3u8 = @()
+
+        foreach ($candidate in $candidates) {
+            Write-Log -Level Debug -Message "AnimesDigital: testando iframe: $($candidate.Url)"
+
+            $iframeHeaders = Get-Headers-AnimesDigital-Iframe -Referer $EpisodePageUrl
+            $tempIframe = Invoke-CurlToTempFile -Url $candidate.Url -Headers $iframeHeaders -Suffix '.html' -TimeoutSec 30
+            if (-not $tempIframe) { continue }
+
+            $iframeHtml = Get-Content -LiteralPath $tempIframe -Raw -Encoding UTF8
+            Remove-Item -LiteralPath $tempIframe -ErrorAction SilentlyContinue
+            if ([string]::IsNullOrEmpty($iframeHtml)) { continue }
+
+            $m3u8Matches = [regex]::Matches($iframeHtml, $m3u8Regex)
+            if ($m3u8Matches.Count -eq 0) { continue }
+
+            $candidateM3u8 = @()
+            foreach ($match in $m3u8Matches) {
+                $m3u8Url = $match.Value
+                # Decodificar escapes unicode e remover barras invertidas (JSON escaping)
+                $m3u8Url = $m3u8Url -replace '\\u0026', '&' -replace '\\u003d', '='
+                $m3u8Url = $m3u8Url -replace '\\', ''
+
+                # Descartar URL falsa conhecida e playlists de background
+                if ($m3u8Url -match 'cdn\.serverotaku01\.co' -or $m3u8Url -match 'bg\.mp4') { continue }
+                $candidateM3u8 += $m3u8Url
+            }
+
+            if ($candidateM3u8.Count -eq 0) { continue }
+
+            # Preferência máxima: CDN real usada pelo AnimesDigital
+            $preferred = @($candidateM3u8 | Where-Object { $_ -match 'cdn-sv01\.maximaimg\.online' })
+            if ($preferred.Count -gt 0) {
+                Write-Log -Level Debug -Message 'AnimesDigital: CDN preferido encontrado: cdn-sv01.maximaimg.online'
+                return Select-MelhorM3u8 -Urls $preferred -Headers $cdnHeaders
+            }
+
+            $allValidM3u8 += $candidateM3u8
+        }
+
+        $allValidM3u8 = @($allValidM3u8 | Select-Object -Unique)
+        if ($allValidM3u8.Count -eq 0) {
+            Write-Log -Level Warn -Message 'AnimesDigital: nenhuma playlist m3u8 válida encontrada nos iframes do player.'
+            return 'manual'
+        }
+
+        return Select-MelhorM3u8 -Urls $allValidM3u8 -Headers $cdnHeaders
+    }
+    catch {
+        Write-Log -Level Error -Message "Erro ao processar $EpisodePageUrl : $_"
+        return $null
+    }
+}
