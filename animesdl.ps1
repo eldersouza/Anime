@@ -13,8 +13,14 @@
 #
 # Arquivos do projeto (implementação por etapas, vide TODO.md):
 #   - animesdl.ps1          : script principal (parâmetros, resolução, orquestração e estratégias por site)
-#   - animesdl.common.ps1   : módulo comum dot-sourced (núcleo reutilizável, a criar na Etapa 2)
+#   - animesdl.common.ps1   : módulo comum dot-sourced (núcleo reutilizável: naming, logging, HTTP,
+#                             dependências, aria2c, ffmpeg, segmentos, diretórios)
 #   - tests/Test-AnimesDL.ps1 : testes unitários isolados (a criar na Etapa 11)
+#
+# Para adicionar novos sites futuramente:
+#   criar animesdl.site.<nome>.ps1 seguindo o contrato documentado em
+#   animesdl.common.ps1 (descoberta normalizada, extração { Tipo, Url } e
+#   reutilização das funções genéricas do núcleo), sem alterar o núcleo.
 #
 # Dependências (condicionais, conforme o site):
 #   - AnimesOnlineCC : Chocolatey + aria2c (com fallback para Invoke-WebRequest)
@@ -84,6 +90,13 @@ param(
     [Parameter(Mandatory = $false)]
     [string]$LogFile            # Arquivo de log (exige -LogLevel Info ou Debug)
 )
+
+# ==============================================================================
+# CARREGAMENTO DO MÓDULO COMUM (dot-source)
+# ==============================================================================
+# Usa $PSScriptRoot para localizar o módulo independentemente do diretório atual.
+# animesdl.common.ps1 define apenas funções (sem execução no carregamento).
+. (Join-Path $PSScriptRoot 'animesdl.common.ps1')
 
 # ==============================================================================
 # CONFIGURAÇÕES COMUNS
