@@ -458,3 +458,215 @@ function Filtrar-Temporadas {
     Write-Log -Level Debug -Message "AnimesOnlineCC: temporada $numeroDesejado selecionada ($($filtradas[0].Episodios.Count) episódio(s))."
     return $filtradas
 }
+
+# ==============================================================================
+# MÓDULO ANIMESONLINECC — Extração e download direto (Etapa 13)
+# ==============================================================================
+# Extrai o link de maior qualidade do iframe do Blogger (qualquer subdomínio),
+# com descoberta dinâmica de itags e seleção por $QualityRank.
+# Retorna objeto normalizado: { Tipo = 'Direct'; Url; Itag; Qualidade } ou $null.
+function Get-HighestQualityVideoLink {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$EpisodePageUrl
+    )
+
+    try {
+        Write-Log -Level Debug -Message "AnimesOnlineCC: buscando conteúdo da aula: $EpisodePageUrl"
+
+        $webRequest = Invoke-WebRequest -Uri $EpisodePageUrl -Headers (Get-Headers-AnimesOnlineCc-Pagina) -UseBasicParsing
+
+        # Aceita qualquer subdomínio do Blogger (www, draft, etc.)
+        $iframeMatch = [regex]::Match($webRequest.Content, 'src="(https://[^"]*blogger\.com/video\.g\?token=([^"&]+))"')
+        if (-not $iframeMatch.Success) {
+            Write-Log -Level Warn -Message "Iframe do Blogger não encontrado em: $EpisodePageUrl"
+            return $null
+        }
+
+        # Usa o host exatamente como aparece na página (www ou draft)
+        $videoTokenUrl = $iframeMatch.Groups[1].Value
+        Write-Log -Level Debug -Message "AnimesOnlineCC: token de vídeo encontrado: $videoTokenUrl"
+
+        $bloggerResponse = Invoke-WebRequest -Uri $videoTokenUrl -Headers (Get-Headers-AnimesOnlineCc-Blogger) -UseBasicParsing
+
+        $decodedContent = ConvertFrom-UnicodeEscape -InputString $bloggerResponse.Content
+        $decodedContent = ConvertFrom-HtmlEntities -InputString $decodedContent
+
+        # Descobre TODOS os itags disponíveis na resposta (dinâmico: 1080p, 4K, etc.)
+        $availableItags = @()
+        foreach ($m in [regex]::Matches($decodedContent, '&itag=(\d+)')) {
+            $itagVal = $m.Groups[1].Value
+            if ($availableItags -notcontains $itagVal) {
+                $availableItags += $itagVal
+            }
+        }
+
+        if ($availableItags.Count -eq 0) {
+            Write-Log -Level Warn -Message "Nenhum itag de vídeo encontrado na resposta do Blogger para: $EpisodePageUrl"
+            return $null
+        }
+
+        # Mapa de prioridade de qualidade (menor número = maior prioridade)
+        # 138 = 4K, 137 = 1080p, 136 = 720p DASH, 22 = 720p MP4, 18 = 360p MP4, ...
+        $QualityRank = @{
+            '138' = 1;  '137' = 2;  '136' = 3;  '22'  = 4;
+            '135' = 5;  '59'  = 6;  '35'  = 7;  '134' = 8;
+            '18'  = 9;  '34'  = 10; '43'  = 11; '133' = 12;
+            '5'   = 13; '36'  = 14; '17'  = 15; '160' = 16
+        }
+
+        # Itags não mapeados ficam por último, ordenados numericamente decrescente
+        $sortedItags = $availableItags | Sort-Object {
+            if ($QualityRank.ContainsKey($_)) { $QualityRank[$_] } else { 999 - [int]$_ }
+        }
+
+        $videoUrl = $null
+        $selectedItag = $null
+        foreach ($itag in $sortedItags) {
+            $pattern = 'https://[^"]*googlevideo\.com/videoplayback\?[^"]*&itag=' + $itag + '[^"]*'
+            $urlMatch = [regex]::Match($decodedContent, $pattern)
+            if ($urlMatch.Success) {
+                $videoUrl = $urlMatch.Groups[0].Value.TrimEnd('"', ',', ']', '}', ' ')
+                $selectedItag = $itag
+                break
+            }
+        }
+
+        if (-not $videoUrl) {
+            Write-Log -Level Warn -Message "Não foi possível extrair URL de vídeo para nenhum itag disponível em: $EpisodePageUrl"
+            return $null
+        }
+
+        $qualityLabel = switch ($selectedItag) {
+            '138' { '4K (2160p) MP4' }
+            '137' { '1080p MP4' }
+            '136' { '720p MP4 (DASH)' }
+            '22'  { '720p MP4' }
+            '135' { '480p MP4 (DASH)' }
+            '59'  { '480p MP4' }
+            '35'  { '480p FLV' }
+            '134' { '360p MP4 (DASH)' }
+            '18'  { '360p MP4' }
+            '34'  { '360p FLV' }
+            '43'  { '360p WebM' }
+            '133' { '240p MP4 (DASH)' }
+            '5'   { '240p FLV' }
+            '36'  { '240p 3GP' }
+            '17'  { '144p 3GP' }
+            '160' { '144p MP4 (DASH)' }
+            default { "itag $selectedItag" }
+        }
+
+        Write-Log -Level Debug -Message "AnimesOnlineCC: itags disponíveis: $($availableItags -join ', '); selecionado: $qualityLabel (itag $selectedItag)"
+        Write-Log -Level Debug -Message "AnimesOnlineCC: URL de vídeo: $videoUrl"
+
+        return [pscustomobject]@{
+            Tipo      = 'Direct'
+            Url       = $videoUrl
+            Itag      = $selectedItag
+            Qualidade = $qualityLabel
+        }
+    }
+    catch {
+        Write-Log -Level Error -Message "Erro ao processar $EpisodePageUrl : $_"
+        return $null
+    }
+}
+
+# Fluxo completo do AnimesOnlineCC: descoberta -> filtro de temporada ->
+# pulo de arquivos válidos -> extração da melhor qualidade -> download direto
+# (aria2c com fallback PowerShell). Não cria nem remove pastas -TEMP:
+# -keepTempDir não tem efeito neste site (vídeo MP4 direto, sem segmentos).
+# Retorna { Total; Sucesso; Pulados; Falhas; Temporadas }.
+function Invoke-AnimesOnlineCcDownload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$UrlPrincipal,
+
+        [Parameter(Mandatory = $true)]
+        [string]$TemaDir,
+
+        [Parameter(Mandatory = $true)]
+        [object]$Temporada,
+
+        [int]$Connections = 5,
+
+        [int]$ChunkSize = 1048576
+    )
+
+    $temporadas = @(Obter-TemporadasEAcoes -UrlPrincipal $UrlPrincipal)
+    if ($temporadas.Count -eq 0) {
+        throw "Nenhuma temporada encontrada na URL informada ($UrlPrincipal). Verifique o link."
+    }
+
+    $selecionadas = @(Filtrar-Temporadas -Temporadas $temporadas -Temporada $Temporada)
+    [void](Criar-Diretorio -Caminho $TemaDir)
+
+    $total = 0
+    $sucesso = 0
+    $pulados = 0
+    $falha = 0
+
+    foreach ($temp in $selecionadas) {
+        $numero = [int]$temp.Numero
+        $temporadaDir = Join-Path $TemaDir ("Temporada $numero")
+        [void](Criar-Diretorio -Caminho $temporadaDir)
+
+        $episodios = @($temp.Episodios)
+        $qtdEpisodios = $episodios.Count
+        $total += $qtdEpisodios
+
+        Write-Log -Level Info -Message "AnimesOnlineCC: $($temp.Titulo) ($qtdEpisodios aula(s))"
+
+        for ($idx = 1; $idx -le $qtdEpisodios; $idx++) {
+            $nomeArquivo = Get-NomeArquivoEpisodio -Temporada $numero -Episodio $idx
+            $caminhoArquivo = Join-Path $temporadaDir $nomeArquivo
+            $urlEpisodio = $episodios[$idx - 1]
+
+            Write-Log -Level Info -Message "  Aula $idx/$qtdEpisodios - $nomeArquivo"
+
+            if (Test-ArquivoEpisodioValido -CaminhoArquivo $caminhoArquivo) {
+                Write-Log -Level Info -Message '    Arquivo já existe, pulando...'
+                $pulados++
+                $sucesso++
+                continue
+            }
+
+            $video = Get-HighestQualityVideoLink -EpisodePageUrl $urlEpisodio
+            if ($null -eq $video -or [string]::IsNullOrWhiteSpace($video.Url)) {
+                $falha++
+                Write-Log -Level Warn -Message "    Não foi possível obter URL do vídeo para a aula $idx ($($temp.Titulo))."
+                continue
+            }
+
+            # aria2c: usa User-Agent do navegador (equivalente ao --user-agent do script original)
+            $ok = Invoke-Aria2cDownload -Url $video.Url -OutputPath $caminhoArquivo `
+                -Headers @{ 'User-Agent' = $FirefoxUserAgent } `
+                -Connections $Connections -ChunkSize $ChunkSize
+
+            if (-not $ok) {
+                Write-Log -Level Warn -Message '    aria2c indisponível ou falhou; tentando download via PowerShell...'
+                $ok = Download-Video-PowerShell -Url $video.Url -OutputPath $caminhoArquivo `
+                    -Headers (Get-Headers-AnimesOnlineCc-Pagina)
+            }
+
+            if ($ok) {
+                $sucesso++
+                $tamanho = [math]::Round(((Get-Item -LiteralPath $caminhoArquivo).Length / 1MB), 2)
+                Write-Log -Level Info -Message "    Download concluído: $caminhoArquivo ($tamanho MB)"
+            }
+            else {
+                $falha++
+                Write-Log -Level Warn -Message "    Falha ao baixar aula $idx da $($temp.Titulo)."
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        Total      = $total
+        Sucesso    = $sucesso
+        Pulados    = $pulados
+        Falhas     = $falha
+        Temporadas = $selecionadas.Count
+    }
+}
