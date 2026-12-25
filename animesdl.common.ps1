@@ -771,3 +771,273 @@ function Invoke-FfmpegConcat {
         }
     }
 }
+
+# ==============================================================================
+# FUNÇÕES COMUNS — Etapa 10: motor genérico de segmentos HLS (Segments)
+# ==============================================================================
+
+# Baixa segmentos em paralelo (pool de runspaces), preservando a ordem do m3u8.
+# Retorna [pscustomobject]@{ CaminhosOrdenados; Sucesso; Total }.
+function Download-SegmentosEmParalelo {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$SegmentLines,
+
+        [Parameter(Mandatory = $true)]
+        [string]$BaseUrl,
+
+        [Parameter(Mandatory = $true)]
+        [string]$DiretorioTemporario,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Headers,
+
+        [Parameter(Mandatory = $true)]
+        [string]$CurlPath,
+
+        [int]$ParallelLimit = 5
+    )
+
+    # Garante limite de conexões simultâneas por host (padrão .NET = 2)
+    [System.Net.ServicePointManager]::DefaultConnectionLimit = [Math]::Max(
+        [System.Net.ServicePointManager]::DefaultConnectionLimit, ($ParallelLimit * 2)
+    )
+
+    $segmentTasks = @()
+    for ($i = 0; $i -lt $SegmentLines.Count; $i++) {
+        $linha = $SegmentLines[$i]
+        if ($linha -match '^https?://') {
+            $segmentUrl = $linha
+        }
+        elseif ($linha -match '^//') {
+            $segmentUrl = "https:$linha"
+        }
+        else {
+            $segmentUrl = "$BaseUrl/$linha"
+        }
+
+        $urlPath = ($segmentUrl -split '[?#]')[0]
+        $extension = [System.IO.Path]::GetExtension($urlPath)
+        if ([string]::IsNullOrEmpty($extension)) { $extension = '.ts' }
+
+        $segmentName = 'segment_{0:D5}{1}' -f ($i + 1), $extension
+        $segmentTasks += [pscustomobject]@{
+            Name = $segmentName
+            Url  = $segmentUrl
+            Path = (Join-Path $DiretorioTemporario $segmentName)
+        }
+    }
+
+    $workerScript = {
+        param($SegmentUrl, $OutputPath, $HeaderArgs, $CurlPath)
+        try {
+            $curlArgs = @('-s', '-L', '--compressed', '--max-time', '120', '-o', $OutputPath)
+            $curlArgs += $HeaderArgs
+            $curlArgs += $SegmentUrl
+            & $CurlPath @curlArgs 2>$null | Out-Null
+
+            if ((Test-Path -LiteralPath $OutputPath -PathType Leaf) -and ((Get-Item -LiteralPath $OutputPath).Length -gt 0)) {
+                return [pscustomobject]@{ Path = $OutputPath; Ok = $true }
+            }
+            return [pscustomobject]@{ Path = $OutputPath; Ok = $false; Error = 'curl não gerou arquivo.' }
+        }
+        catch {
+            return [pscustomobject]@{ Path = $OutputPath; Ok = $false; Error = $_.Exception.Message }
+        }
+    }
+
+    $curlHeaderArgs = Get-CurlHeaderArgs -Headers $Headers
+    $runspacePool = [runspacefactory]::CreateRunspacePool(1, $ParallelLimit)
+    $runspacePool.Open()
+    $pending = New-Object System.Collections.ArrayList
+
+    try {
+        foreach ($task in $segmentTasks) {
+            $ps = [powershell]::Create()
+            $ps.RunspacePool = $runspacePool
+            [void]$ps.AddScript($workerScript).
+                AddArgument($task.Url).
+                AddArgument($task.Path).
+                AddArgument($curlHeaderArgs).
+                AddArgument($CurlPath)
+            $handle = $ps.BeginInvoke()
+            [void]$pending.Add([pscustomobject]@{ PS = $ps; Handle = $handle; Task = $task })
+        }
+
+        while ($pending.Count -gt 0) {
+            for ($i = $pending.Count - 1; $i -ge 0; $i--) {
+                $item = $pending[$i]
+                if (-not $item.Handle.IsCompleted) { continue }
+
+                $results = $null
+                try { $results = $item.PS.EndInvoke($item.Handle) } catch { $results = $null }
+                $item.PS.Dispose()
+
+                $taskOk = $false
+                if ($results -and $results.Count -gt 0) {
+                    $taskOk = [bool]$results[0].Ok
+                }
+                if (-not $taskOk) {
+                    Write-Log -Level Warn -Message "Falha ao baixar segmento: $($item.Task.Name) ($($item.Task.Url))"
+                }
+                [void]$pending.RemoveAt($i)
+            }
+            if ($pending.Count -gt 0) { Start-Sleep -Milliseconds 150 }
+        }
+    }
+    finally {
+        $runspacePool.Close()
+        $runspacePool.Dispose()
+    }
+
+    $caminhosOrdenados = @()
+    foreach ($task in $segmentTasks) {
+        if (Test-ArquivoEpisodioValido -CaminhoArquivo $task.Path) {
+            $caminhosOrdenados += $task.Path
+        }
+    }
+
+    return [pscustomobject]@{
+        CaminhosOrdenados = $caminhosOrdenados
+        Sucesso           = $caminhosOrdenados.Count
+        Total             = $segmentTasks.Count
+    }
+}
+
+# Processa uma playlist m3u8 genérica: baixa segmentos em paralelo e remuxa para MP4.
+# -PreferirWebClient usa WebClient antes de curl para CDNs que exigem essa ordem.
+# -KeepTempDir $true (padrão) mantém <Episodio>-TEMP; $false remove ao final.
+function Processar-M3u8 {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$M3u8Url,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OutputPath,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Headers,
+
+        [string]$RefererUrl = '',
+
+        [int]$ParallelLimit = 5,
+
+        [bool]$KeepTempDir = $true,
+
+        [switch]$PreferirWebClient,
+
+        [switch]$UsarConcatDemuxer,
+
+        [switch]$AacAdtstoAsc,
+
+        [switch]$FastStart
+    )
+
+    $tempSegmentsDir = $null
+
+    try {
+        if ([string]::IsNullOrWhiteSpace($M3u8Url) -or $M3u8Url -eq 'manual') {
+            Write-Log -Level Error -Message 'URL m3u8 não disponível automaticamente.'
+            return $false
+        }
+
+        Write-Log -Level Debug -Message "Baixando m3u8: $M3u8Url"
+
+        $headersM3u8 = @{}
+        foreach ($key in $Headers.Keys) { $headersM3u8[$key] = $Headers[$key] }
+        if (-not [string]::IsNullOrWhiteSpace($RefererUrl)) {
+            $headersM3u8['Referer'] = $RefererUrl
+        }
+
+        $tempM3u8 = $null
+        $m3u8Content = $null
+
+        if ($PreferirWebClient) {
+            [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+            $webClient = New-Object System.Net.WebClient
+            try {
+                foreach ($key in $headersM3u8.Keys) {
+                    if ($key -eq 'Accept-Encoding' -or $key -eq 'Connection') { continue }
+                    try { $webClient.Headers.Add($key, [string]$headersM3u8[$key]) } catch { }
+                }
+                $m3u8Content = $webClient.DownloadString($M3u8Url)
+            }
+            catch {
+                Write-Log -Level Debug -Message "WebClient falhou para $M3u8Url ($($_.Exception.Message)); tentando curl..."
+            }
+            finally {
+                $webClient.Dispose()
+            }
+        }
+
+        if ([string]::IsNullOrEmpty($m3u8Content)) {
+            $tempM3u8 = Invoke-CurlToTempFile -Url $M3u8Url -Headers $headersM3u8 -Suffix '.m3u8' -TimeoutSec 30
+            if ([string]::IsNullOrEmpty($tempM3u8)) {
+                Write-Log -Level Error -Message "Falha ao baixar arquivo m3u8: $M3u8Url"
+                return $false
+            }
+            try {
+                $m3u8Content = Get-Content -LiteralPath $tempM3u8 -Raw -Encoding UTF8
+            }
+            finally {
+                Remove-Item -LiteralPath $tempM3u8 -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        $normalizedContent = $m3u8Content -replace "`r`n", "`n" -replace "`r", "`n"
+        $segmentLines = @()
+        foreach ($linha in ($normalizedContent -split "`n")) {
+            $trimmed = $linha.Trim()
+            if ($trimmed -and -not $trimmed.StartsWith('#')) {
+                $segmentLines += $trimmed
+            }
+        }
+
+        if ($segmentLines.Count -eq 0) {
+            Write-Log -Level Error -Message "Nenhum segmento encontrado no m3u8: $M3u8Url"
+            return $false
+        }
+
+        Write-Log -Level Info -Message "Encontrados $($segmentLines.Count) segmentos em $M3u8Url"
+
+        $tempSegmentsDir = Get-CaminhoDiretorioTemporario -CaminhoArquivo $OutputPath
+        [void](Criar-Diretorio -Caminho $tempSegmentsDir)
+        Write-Log -Level Debug -Message "Diretório temporário dos segmentos: $tempSegmentsDir"
+
+        $baseUrl = (($M3u8Url -split '\?')[0]) -replace '/index\.m3u8$', ''
+
+        $resultado = Download-SegmentosEmParalelo -SegmentLines $segmentLines -BaseUrl $baseUrl `
+            -DiretorioTemporario $tempSegmentsDir -Headers $headersM3u8 `
+            -CurlPath $CurlExe -ParallelLimit $ParallelLimit
+
+        if ($resultado.Sucesso -eq 0) {
+            Write-Log -Level Error -Message 'Nenhum segmento foi baixado com sucesso.'
+            return $false
+        }
+        if ($resultado.Sucesso -ne $resultado.Total) {
+            Write-Log -Level Warn -Message "Baixados $($resultado.Sucesso) de $($resultado.Total) segmentos (alguns falharam)."
+        }
+        else {
+            Write-Log -Level Info -Message "Baixados $($resultado.Sucesso) de $($resultado.Total) segmentos."
+        }
+
+        $ok = Invoke-FfmpegConcat -InputPaths $resultado.CaminhosOrdenados -OutputPath $OutputPath `
+            -UsarConcatDemuxer:$UsarConcatDemuxer -AacAdtstoAsc:$AacAdtstoAsc -FastStart:$FastStart
+
+        if ($ok) {
+            $tamanho = [math]::Round(((Get-Item -LiteralPath $OutputPath).Length / 1MB), 2)
+            Write-Log -Level Info -Message "Download concluído: $OutputPath ($tamanho MB)"
+        }
+        return $ok
+    }
+    catch {
+        Write-Log -Level Error -Message "Erro ao processar m3u8 ($M3u8Url): $_"
+        return $false
+    }
+    finally {
+        # Por padrão (-KeepTempDir $true) a pasta <Episodio>-TEMP permanece (MEMORY.md).
+        if (-not $KeepTempDir -and -not [string]::IsNullOrEmpty($tempSegmentsDir) -and (Test-Path -LiteralPath $tempSegmentsDir -PathType Container)) {
+            Remove-Item -LiteralPath $tempSegmentsDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
