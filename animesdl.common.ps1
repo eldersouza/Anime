@@ -402,3 +402,141 @@ function Resolve-Dependencias {
     }
     Write-Log -Level Debug -Message "Dependências do fluxo de segmentos OK (curl.exe + FFmpeg)."
 }
+
+# ==============================================================================
+# FUNÇÕES COMUNS — Etapa 7: HTTP e headers
+# ==============================================================================
+
+# Constrói conjunto completo de headers no padrão navegador/CDN.
+# -SemHeadersRestritos omite Accept-Encoding e Connection (não aceitos pelo Invoke-WebRequest do PS 5.1).
+function New-HeaderSet {
+    param(
+        [string]$Accept = '*/*',
+        [string]$AcceptLanguage = 'en-US,pt-BR;q=0.9',
+        [string]$AcceptEncoding = 'gzip, deflate, br, zstd',
+        [string]$Referer = 'https://api.anivideo.net/',
+        [string]$Origin = 'https://api.anivideo.net',
+        [string]$FetchDest = 'empty',
+        [string]$FetchMode = 'cors',
+        [string]$FetchSite = 'cross-site',
+        [string]$UserAgent = $FirefoxUserAgent,
+        [switch]$SemHeadersRestritos
+    )
+
+    $headers = @{
+        'User-Agent'      = $UserAgent
+        'Accept'          = $Accept
+        'Accept-Language' = $AcceptLanguage
+    }
+
+    if (-not $SemHeadersRestritos) {
+        $headers['Accept-Encoding'] = $AcceptEncoding
+    }
+    if (-not [string]::IsNullOrEmpty($Origin))  { $headers['Origin']  = $Origin }
+    if (-not [string]::IsNullOrEmpty($Referer)) { $headers['Referer'] = $Referer }
+    if (-not $SemHeadersRestritos) {
+        $headers['Connection'] = 'keep-alive'
+    }
+
+    $headers['Sec-Fetch-Dest']  = $FetchDest
+    $headers['Sec-Fetch-Mode']  = $FetchMode
+    $headers['Sec-Fetch-Site']  = $FetchSite
+    $headers['Sec-GPC']         = '1'
+    return $headers
+}
+
+# Converte hashtable de headers em argumentos -H para curl.exe
+function Get-CurlHeaderArgs {
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Headers
+    )
+
+    $headerArgs = @()
+    foreach ($key in $Headers.Keys) {
+        if ([string]::IsNullOrWhiteSpace([string]$Headers[$key])) { continue }
+        $headerArgs += @('-H', "$($key): $($Headers[$key])")
+    }
+    return $headerArgs
+}
+
+# Baixa uma URL via curl com os headers completos para um arquivo temporário.
+# Fallback para Invoke-WebRequest (sem Connection/Accept-Encoding) se o site bloquear curl.
+function Invoke-CurlToTempFile {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Url,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Headers,
+
+        [string]$Suffix = '.tmp',
+        [switch]$Head,
+        [int]$TimeoutSec = 30
+    )
+
+    $tempFile = Join-Path $env:TEMP ("animesdl_" + [guid]::NewGuid().ToString('N') + $Suffix)
+    $curlArgs = @('-s', '-L', '--compressed', '--max-time', "$TimeoutSec", '-o', $tempFile)
+    if ($Head) { $curlArgs += @('-I') }
+    $curlArgs += Get-CurlHeaderArgs -Headers $Headers
+    $curlArgs += $Url
+
+    Write-Log -Level Debug -Message "curl: $Url (temporário: $tempFile)"
+    & $CurlExe @curlArgs 2>$null | Out-Null
+
+    if (Test-Path -LiteralPath $tempFile -PathType Leaf) {
+        return $tempFile
+    }
+
+    if (-not $Head) {
+        try {
+            $compatibleHeaders = @{}
+            foreach ($key in $Headers.Keys) {
+                if ($key -eq 'Connection' -or $key -eq 'Accept-Encoding') { continue }
+                $compatibleHeaders[$key] = $Headers[$key]
+            }
+            Write-Log -Level Debug -Message "Fallback Invoke-WebRequest: $Url"
+            Invoke-WebRequest -Uri $Url -Headers $compatibleHeaders -OutFile $tempFile -UseBasicParsing -TimeoutSec $TimeoutSec
+            if (Test-Path -LiteralPath $tempFile -PathType Leaf) {
+                return $tempFile
+            }
+        }
+        catch {
+            Write-Log -Level Debug -Message "Fallback Invoke-WebRequest falhou para $Url : $_"
+        }
+    }
+
+    return $null
+}
+
+# Decodifica sequências de escape Unicode presentes em respostas JSON/HTML
+function ConvertFrom-UnicodeEscape {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$InputString
+    )
+
+    $result = $InputString
+    $result = $result -replace '\\u003d', '='
+    $result = $result -replace '\\u0026', '&'
+    $result = $result -replace '\\u0027', "'"
+    $result = $result -replace '\\"', '"'
+    $result = $result -replace '\\\\', '\'
+    return $result
+}
+
+# Decodifica entidades HTML comuns
+function ConvertFrom-HtmlEntities {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$InputString
+    )
+
+    $result = $InputString
+    $result = $result -replace '&quot;', '"'
+    $result = $result -replace '&amp;', '&'
+    $result = $result -replace '&#39;', "'"
+    $result = $result -replace '&lt;', '<'
+    $result = $result -replace '&gt;', '>'
+    return $result
+}

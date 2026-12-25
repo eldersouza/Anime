@@ -311,3 +311,58 @@ catch {
     Write-Log -Level Fatal -Message "Dependência não atendida: $_"
     exit 1
 }
+
+# ==============================================================================
+# PERFIS DE HEADERS POR SITE (Etapa 7)
+# ==============================================================================
+# Mantêm exatamente os headers que já funcionam em cada site atual.
+# Novos sites devem adicionar seus perfis aqui (ou em animesdl.site.<nome>.ps1).
+
+# AnimesOnlineCC — página principal e página do episódio
+function Get-Headers-AnimesOnlineCc-Pagina {
+    return @{
+        'User-Agent'      = $FirefoxUserAgent
+        'Accept'          = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+        'Accept-Language' = 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7'
+    }
+}
+
+# AnimesOnlineCC — token de vídeo do Blogger
+function Get-Headers-AnimesOnlineCc-Blogger {
+    return @{
+        'User-Agent' = $FirefoxUserAgent
+        'Accept'     = 'application/json, text/plain, */*'
+    }
+}
+
+# AnimesDigital — listagem de episódios
+function Get-Headers-AnimesDigital-Lista {
+    return @{ 'User-Agent' = $FirefoxUserAgent }
+}
+
+# AnimesDigital — página do episódio
+function Get-Headers-AnimesDigital-Pagina {
+    param([string]$Referer = '')
+
+    return New-HeaderSet -Accept 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' `
+                         -AcceptLanguage 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7' `
+                         -Referer $Referer -FetchDest 'document' -FetchMode 'navigate' -FetchSite 'cross-site' `
+                         -SemHeadersRestritos
+}
+
+# AnimesDigital — iframe do player
+function Get-Headers-AnimesDigital-Iframe {
+    param([Parameter(Mandatory = $true)][string]$Referer)
+
+    return New-HeaderSet -Accept 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' `
+                         -AcceptLanguage 'en-US,pt-BR;q=0.9' `
+                         -Referer $Referer -FetchDest 'iframe' -FetchMode 'navigate' -FetchSite 'cross-site' `
+                         -SemHeadersRestritos
+}
+
+# AnimesDigital — CDN / m3u8 / segmentos (headers completos para curl)
+function Get-Headers-AnimesDigital-Cdn {
+    param([string]$Referer = 'https://api.anivideo.net/')
+
+    return New-HeaderSet -Referer $Referer
+}
