@@ -58,6 +58,102 @@
 #       (HLS/Segments), sem duplicar o núcleo.
 #
 # ==============================================================================
-# FUNÇÕES COMUNS
+# FUNÇÕES COMUNS — Etapa 4: utilitários de naming, arquivos e diretórios
 # ==============================================================================
-# (As definições serão adicionadas aqui conforme as Etapas 4 a 10 do TODO.md.)
+
+# Nomenclatura única de arquivo de vídeo para todos os sites: S{Temporada:D2}E{Episodio:D2}.mp4
+function Get-NomeArquivoEpisodio {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(0, 9999)]
+        [int]$Temporada,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(0, 9999)]
+        [int]$Episodio
+    )
+
+    return ("S{0:D2}E{1:D2}.mp4" -f $Temporada, $Episodio)
+}
+
+# Considera válido somente arquivo existente e não vazio (Length > 0)
+function Test-ArquivoEpisodioValido {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$CaminhoArquivo
+    )
+
+    if (-not (Test-Path -LiteralPath $CaminhoArquivo -PathType Leaf)) {
+        return $false
+    }
+
+    $item = Get-Item -LiteralPath $CaminhoArquivo -ErrorAction SilentlyContinue
+    return ($null -ne $item -and $item.Length -gt 0)
+}
+
+# Retorna <NomeBaseDoEpisodio>-TEMP ao lado do arquivo final (ex.: S01E01-TEMP)
+function Get-CaminhoDiretorioTemporario {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$CaminhoArquivo
+    )
+
+    $diretorio = [System.IO.Path]::GetDirectoryName($CaminhoArquivo)
+    if ([string]::IsNullOrEmpty($diretorio)) { $diretorio = '.' }
+
+    $nomeBase = [System.IO.Path]::GetFileNameWithoutExtension($CaminhoArquivo)
+    return Join-Path $diretorio ("$nomeBase-TEMP")
+}
+
+# Cria diretório se não existir; retorna $true se criou, $false se já existia
+function Criar-Diretorio {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Caminho
+    )
+
+    if (Test-Path -LiteralPath $Caminho -PathType Container) {
+        return $false
+    }
+
+    New-Item -ItemType Directory -Path $Caminho -Force | Out-Null
+    return $true
+}
+
+# Cria pasta do Tema e, quando informada, a subpasta da Temporada
+function Criar-EstruturaDeDiretorios {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$TemaDir,
+
+        [string]$TemporadaDir
+    )
+
+    [void](Criar-Diretorio -Caminho $TemaDir)
+
+    if (-not [string]::IsNullOrWhiteSpace($TemporadaDir)) {
+        [void](Criar-Diretorio -Caminho $TemporadaDir)
+    }
+}
+
+# Limpeza final de pastas *-TEMP:
+# só remove quando -KeepTempDir é $false E o fluxo utiliza segmentos (HLS).
+function Remove-PastasTemporarias {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Diretorio,
+
+        [Parameter(Mandatory = $true)]
+        [bool]$KeepTempDir,
+
+        [switch]$FluxoComSegmentos
+    )
+
+    if ($KeepTempDir -or -not $FluxoComSegmentos) { return }
+    if (-not (Test-Path -LiteralPath $Diretorio -PathType Container)) { return }
+
+    $pastasTemporarias = Get-ChildItem -LiteralPath $Diretorio -Directory -Filter '*-TEMP' -ErrorAction SilentlyContinue
+    foreach ($pasta in $pastasTemporarias) {
+        Remove-Item -LiteralPath $pasta.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
