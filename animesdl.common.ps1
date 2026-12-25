@@ -657,3 +657,117 @@ function Download-Video-PowerShell {
         return $false
     }
 }
+
+# ==============================================================================
+# FUNÇÕES COMUNS — Etapa 9: concatenação/remux genérico via FFmpeg
+# ==============================================================================
+# Une $InputPaths (na ordem informada) em $OutputPath usando FFmpeg.
+#   - Sem -UsarConcatDemuxer: concatenação binária dos segmentos em um .ts
+#     temporário + remux (comportamento comprovado para segmentos MPEG-TS).
+#   - Com -UsarConcatDemuxer: usa o concat demuxer do FFmpeg (-f concat -safe 0).
+#   - -AacAdtstoAsc / -FastStart habilitam, respectivamente,
+#     -bsf:a aac_adtstoasc e -movflags +faststart (opcionais por site).
+#   - -ExtraFfmpegArgs permite parâmetros adicionais para sites futuros.
+function Invoke-FfmpegConcat {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$InputPaths,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OutputPath,
+
+        [switch]$UsarConcatDemuxer,
+
+        [switch]$AacAdtstoAsc,
+
+        [switch]$FastStart,
+
+        [string[]]$ExtraFfmpegArgs,
+
+        [switch]$ManterListaConcat
+    )
+
+    $tempConcatTs = $null
+    $listaConcat = $null
+
+    try {
+        foreach ($caminho in $InputPaths) {
+            if (-not (Test-ArquivoEpisodioValido -CaminhoArquivo $caminho)) {
+                Write-Log -Level Error -Message "Segmento inválido ou ausente para concatenação: $caminho"
+                return $false
+            }
+        }
+
+        $diretorioSaida = [System.IO.Path]::GetDirectoryName($OutputPath)
+        if (-not [string]::IsNullOrEmpty($diretorioSaida)) {
+            [void](Criar-Diretorio -Caminho $diretorioSaida)
+        }
+
+        $ffmpegArgs = @()
+        $entradaParaRemux = $null
+
+        if ($UsarConcatDemuxer) {
+            $pastaLista = [System.IO.Path]::GetDirectoryName($InputPaths[0])
+            $listaConcat = Join-Path $pastaLista ("concat_" + [guid]::NewGuid().ToString('N') + ".txt")
+            $linhas = foreach ($caminho in $InputPaths) {
+                $escapado = $caminho.Replace("'", "'\''")
+                "file '$escapado'"
+            }
+            [System.IO.File]::WriteAllLines($listaConcat, [string[]]$linhas, (New-Object System.Text.UTF8Encoding($false)))
+
+            $ffmpegArgs += @('-f', 'concat', '-safe', '0', '-i', "`"$listaConcat`"")
+        }
+        else {
+            $pastaTemp = [System.IO.Path]::GetDirectoryName($InputPaths[0])
+            $tempConcatTs = Join-Path $pastaTemp ("concat_" + [guid]::NewGuid().ToString('N') + ".ts")
+            Write-Log -Level Debug -Message "Concatenando $($InputPaths.Count) segmentos em $tempConcatTs"
+
+            $outStream = [System.IO.File]::Create($tempConcatTs)
+            try {
+                foreach ($caminho in $InputPaths) {
+                    $bytes = [System.IO.File]::ReadAllBytes($caminho)
+                    $outStream.Write($bytes, 0, $bytes.Length)
+                }
+            }
+            finally {
+                $outStream.Close()
+            }
+
+            if (-not (Test-ArquivoEpisodioValido -CaminhoArquivo $tempConcatTs)) {
+                Write-Log -Level Error -Message "Falha ao concatenar os segmentos."
+                return $false
+            }
+
+            $entradaParaRemux = $tempConcatTs
+            $ffmpegArgs += @('-i', "`"$entradaParaRemux`"")
+        }
+
+        $ffmpegArgs += @('-c', 'copy')
+        if ($AacAdtstoAsc) { $ffmpegArgs += @('-bsf:a', 'aac_adtstoasc') }
+        if ($FastStart)    { $ffmpegArgs += @('-movflags', '+faststart') }
+        if ($ExtraFfmpegArgs) { $ffmpegArgs += $ExtraFfmpegArgs }
+        $ffmpegArgs += @('-y', "`"$OutputPath`"")
+
+        Write-Log -Level Debug -Message "ffmpeg: $($ffmpegArgs -join ' ')"
+        $process = Start-Process -FilePath 'ffmpeg' -ArgumentList $ffmpegArgs -NoNewWindow -Wait -PassThru
+
+        if ($process.ExitCode -eq 0 -and (Test-ArquivoEpisodioValido -CaminhoArquivo $OutputPath)) {
+            return $true
+        }
+
+        Write-Log -Level Error -Message "Falha ao converter/concatenar com FFmpeg (código: $($process.ExitCode)) -> $OutputPath"
+        return $false
+    }
+    catch {
+        Write-Log -Level Error -Message "Erro na concatenação com FFmpeg: $_"
+        return $false
+    }
+    finally {
+        if (-not [string]::IsNullOrEmpty($tempConcatTs)) {
+            Remove-Item -LiteralPath $tempConcatTs -Force -ErrorAction SilentlyContinue
+        }
+        if (-not [string]::IsNullOrEmpty($listaConcat) -and -not $ManterListaConcat) {
+            Remove-Item -LiteralPath $listaConcat -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
