@@ -138,11 +138,12 @@ function Resolve-Site {
     }
 
     $hostName = $null
-    try {
-        $hostName = ([System.Uri]$Url).Host
+    if ($Url -match '^https?://') {
+        try { $hostName = ([System.Uri]$Url).Host } catch { }
     }
-    catch {
-        # URL sem esquema (ex.: "animesonlinecc.to/anime/..."): extrai o host por regex
+    # URL sem esquema (ex.: "animesonlinecc.to/anime/..."): [System.Uri] interpreta o
+    # prefixo como esquema e retorna Host vazio; nesse caso extrai o host por regex.
+    if ([string]::IsNullOrWhiteSpace($hostName)) {
         $hostMatch = [regex]::Match($Url, '^(?:https?://)?([^/:?#]+)', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
         if ($hostMatch.Success) { $hostName = $hostMatch.Groups[1].Value }
     }

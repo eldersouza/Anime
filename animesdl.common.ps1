@@ -246,7 +246,8 @@ function Write-Log {
     }
     $cor = if ($null -ne $Color) { $Color } else { $corPadrao }
 
-    if (-not [string]::IsNullOrWhiteSpace($script:AnimesDlLogFile)) {
+    # O arquivo segue a mesma política da console: somente níveis permitidos por -LogLevel.
+    if ($exibirConsole -and -not [string]::IsNullOrWhiteSpace($script:AnimesDlLogFile)) {
         $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
         $linha = "[$timestamp] [$($Level.ToUpperInvariant())] $Message`r`n"
         try {
