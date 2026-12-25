@@ -157,3 +157,107 @@ function Remove-PastasTemporarias {
         Remove-Item -LiteralPath $pasta.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+# ==============================================================================
+# FUNÇÕES COMUNS — Etapa 5: infraestrutura de logging (-LogLevel / -LogFile)
+# ==============================================================================
+# Estado de logging (escopo do script principal após dot-source)
+$AnimesDlLogLevel = 'None'
+$AnimesDlLogFile = $null
+
+# Inicializa o nível de log e, quando -LogFile for informado, cria o arquivo (UTF-8 com BOM).
+# Cada execução recria o arquivo de log com um cabeçalho de início.
+function Initialize-Log {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('None', 'Info', 'Debug')]
+        [string]$LogLevel,
+
+        [string]$LogFile
+    )
+
+    $script:AnimesDlLogLevel = $LogLevel
+    $script:AnimesDlLogFile = $null
+
+    if ([string]::IsNullOrWhiteSpace($LogFile)) {
+        return
+    }
+
+    # Defesa em profundidade: a validação principal acontece em Test-ParametrosLog (Etapa 3)
+    if ($LogLevel -eq 'None') {
+        throw "O parâmetro -LogFile exige -LogLevel 'Info' ou 'Debug'; 'None' não é aceito."
+    }
+
+    $caminhoLog = $LogFile
+    if (-not [System.IO.Path]::IsPathRooted($caminhoLog)) {
+        $caminhoLog = Join-Path (Get-Location) $caminhoLog
+    }
+
+    $pastaLog = [System.IO.Path]::GetDirectoryName($caminhoLog)
+    if (-not [string]::IsNullOrEmpty($pastaLog)) {
+        [void](Criar-Diretorio -Caminho $pastaLog)
+    }
+
+    $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    $cabecalho = "[$timestamp] [INFO] Log iniciado (animesdl.ps1)`r`n"
+    [System.IO.File]::WriteAllText($caminhoLog, $cabecalho, (New-Object System.Text.UTF8Encoding($true)))
+
+    $script:AnimesDlLogFile = $caminhoLog
+}
+
+# Registra mensagens conforme -LogLevel e -LogFile:
+#   Fatal   : sempre na console (Write-Host) — erros fatais
+#   Summary : sempre na console (Write-Host) — resumo final
+#   Info    : console em Info/Debug — andamento dos downloads
+#   Debug/Warn/Error : console somente em Debug — URLs, headers, qualidades,
+#                      argumentos externos, warnings e detalhes de exceções
+# Com -LogFile ativo, as mensagens permitidas também são gravadas no arquivo.
+function Write-Log {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Fatal', 'Summary', 'Info', 'Debug', 'Warn', 'Error')]
+        [string]$Level,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Message,
+
+        [Nullable[ConsoleColor]]$Color
+    )
+
+    $nivelAtual = if ($null -ne $script:AnimesDlLogLevel) { $script:AnimesDlLogLevel } else { 'None' }
+
+    $exibirConsole = $false
+    switch ($Level) {
+        'Fatal'   { $exibirConsole = $true }
+        'Summary' { $exibirConsole = $true }
+        'Info'    { $exibirConsole = ($nivelAtual -eq 'Info' -or $nivelAtual -eq 'Debug') }
+        'Debug'   { $exibirConsole = ($nivelAtual -eq 'Debug') }
+        'Warn'    { $exibirConsole = ($nivelAtual -eq 'Debug') }
+        'Error'   { $exibirConsole = ($nivelAtual -eq 'Debug') }
+    }
+
+    $corPadrao = switch ($Level) {
+        'Fatal'   { [ConsoleColor]::Red }
+        'Summary' { [ConsoleColor]::Yellow }
+        'Info'    { [ConsoleColor]::White }
+        'Debug'   { [ConsoleColor]::DarkGray }
+        'Warn'    { [ConsoleColor]::Yellow }
+        'Error'   { [ConsoleColor]::Red }
+    }
+    $cor = if ($null -ne $Color) { $Color } else { $corPadrao }
+
+    if (-not [string]::IsNullOrWhiteSpace($script:AnimesDlLogFile)) {
+        $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        $linha = "[$timestamp] [$($Level.ToUpperInvariant())] $Message`r`n"
+        try {
+            [System.IO.File]::AppendAllText($script:AnimesDlLogFile, $linha, (New-Object System.Text.UTF8Encoding($false)))
+        }
+        catch {
+            # Falha de escrita no arquivo não interrompe o processamento
+        }
+    }
+
+    if ($exibirConsole) {
+        Write-Host $Message -ForegroundColor $cor
+    }
+}

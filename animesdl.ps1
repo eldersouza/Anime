@@ -178,7 +178,7 @@ function Resolve-Temporada {
     if ($Site -eq 'AnimesDigital') {
         # O site não organiza temporadas na página: sempre grava em "Temporada 1"
         if ($valor -ne '1') {
-            Write-Warning "O AnimesDigital não possui temporadas no site; o valor '$Temporada' foi convertido para 1 (pasta 'Temporada 1')."
+            Write-Log -Level Warn -Message "O AnimesDigital não possui temporadas no site; o valor '$Temporada' foi convertido para 1 (pasta 'Temporada 1')."
         }
         return 1
     }
@@ -245,7 +245,7 @@ function Test-DownloadEngineCompativel {
     )
 
     if ($Site -eq 'AnimesDigital' -and $DownloadEngine -eq 'Aria2c') {
-        Write-Warning "O AnimesDigital ainda não utiliza o motor 'Aria2c'; o download de segmentos seguirá em 'Segments'."
+        Write-Log -Level Warn -Message "O AnimesDigital ainda não utiliza o motor 'Aria2c'; o download de segmentos seguirá em 'Segments'."
     }
 }
 
@@ -283,6 +283,7 @@ function Resolve-CaminhosBase {
 # ------------------------------------------------------------------------------
 try {
     Test-ParametrosLog -LogLevel $LogLevel -LogFile $LogFile | Out-Null
+    Initialize-Log -LogLevel $LogLevel -LogFile $LogFile
 
     $SiteResolvido = Resolve-Site -Url $URL -Site $Site
     $TemporadaResolvida = Resolve-Temporada -Site $SiteResolvido -Temporada $Temporada
@@ -296,6 +297,6 @@ try {
     $TemporadaDir = $CaminhosBase.TemporadaDir
 }
 catch {
-    Write-Error "Falha na validação dos parâmetros: $_"
+    Write-Log -Level Fatal -Message "Falha na validação dos parâmetros: $_"
     exit 1
 }
