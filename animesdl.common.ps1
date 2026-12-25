@@ -540,3 +540,120 @@ function ConvertFrom-HtmlEntities {
     $result = $result -replace '&gt;', '>'
     return $result
 }
+
+# ==============================================================================
+# FUNÇÕES COMUNS — Etapa 8: download direto genérico via aria2c (+ fallback)
+# ==============================================================================
+
+# Download direto multi-threaded com aria2c, independente de site.
+# Headers são passados como --header="Nome: Valor"; -Connections vem de
+# $ConnectionsPerServer (que por sua vez reflete -parallelLimit).
+function Invoke-Aria2cDownload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Url,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OutputPath,
+
+        [hashtable]$Headers,
+
+        [int]$Connections = 5,
+
+        [int]$ChunkSize = 1048576,
+
+        [string[]]$ExtraArgs
+    )
+
+    try {
+        $aria2cPath = Get-Aria2cPath
+        if ([string]::IsNullOrWhiteSpace($aria2cPath)) {
+            Write-Log -Level Debug -Message "aria2c não encontrado para download de $Url"
+            return $false
+        }
+
+        $diretorio = [System.IO.Path]::GetDirectoryName($OutputPath)
+        if (-not [string]::IsNullOrEmpty($diretorio)) {
+            [void](Criar-Diretorio -Caminho $diretorio)
+        }
+
+        $arguments = @(
+            '-x', $Connections.ToString(),
+            '-j', '1',
+            '-k', "$ChunkSize"
+        )
+
+        if ($Headers) {
+            foreach ($key in $Headers.Keys) {
+                if ([string]::IsNullOrWhiteSpace([string]$Headers[$key])) { continue }
+                $arguments += "--header=`"$($key): $($Headers[$key])`""
+            }
+        }
+
+        $arguments += @(
+            '-d', "`"$diretorio`"",
+            '-o', "`"$([System.IO.Path]::GetFileName($OutputPath))`""
+        )
+
+        if ($ExtraArgs) {
+            $arguments += $ExtraArgs
+        }
+
+        $arguments += $Url
+
+        Write-Log -Level Debug -Message "aria2c: $Url -> $OutputPath (conexões: $Connections)"
+        $process = Start-Process -FilePath $aria2cPath -ArgumentList $arguments -NoNewWindow -Wait -PassThru
+
+        if ($process.ExitCode -eq 0 -and (Test-ArquivoEpisodioValido -CaminhoArquivo $OutputPath)) {
+            return $true
+        }
+
+        Write-Log -Level Error -Message "Falha no download aria2c de $Url (código: $($process.ExitCode))"
+        return $false
+    }
+    catch {
+        Write-Log -Level Error -Message "Erro no download aria2c de $Url : $_"
+        return $false
+    }
+}
+
+# Fallback de download direto via Invoke-WebRequest (remove headers restritos no PS 5.1)
+function Download-Video-PowerShell {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Url,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OutputPath,
+
+        [hashtable]$Headers
+    )
+
+    try {
+        $diretorio = [System.IO.Path]::GetDirectoryName($OutputPath)
+        if (-not [string]::IsNullOrEmpty($diretorio)) {
+            [void](Criar-Diretorio -Caminho $diretorio)
+        }
+
+        $headersUsar = if ($Headers) { $Headers } else { @{
+            'User-Agent'      = $FirefoxUserAgent
+            'Accept'          = '*/*'
+            'Accept-Language' = 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7'
+        } }
+
+        $compatibleHeaders = @{}
+        foreach ($key in $headersUsar.Keys) {
+            if ($key -eq 'Connection' -or $key -eq 'Accept-Encoding') { continue }
+            $compatibleHeaders[$key] = $headersUsar[$key]
+        }
+
+        Write-Log -Level Debug -Message "Download PowerShell: $Url -> $OutputPath"
+        Invoke-WebRequest -Uri $Url -Headers $compatibleHeaders -OutFile $OutputPath -UseBasicParsing
+
+        return (Test-ArquivoEpisodioValido -CaminhoArquivo $OutputPath)
+    }
+    catch {
+        Write-Log -Level Error -Message "Erro no download PowerShell de $Url : $_"
+        return $false
+    }
+}
