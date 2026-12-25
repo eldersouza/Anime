@@ -367,3 +367,94 @@ function Get-Headers-AnimesDigital-Cdn {
 
     return New-HeaderSet -Referer $Referer
 }
+
+# ==============================================================================
+# MÓDULO ANIMESONLINECC — Descoberta e filtro de temporadas (Etapa 12)
+# ==============================================================================
+# Descobre temporadas e episódios na página principal, preservando a descoberta
+# automática do animesonlinecc.ps1 e normalizando o retorno para objetos:
+#   { Numero = [int]; Titulo = [string]; UrlTemporada = [string]; Episodios = [string[]] }
+# Os episódios são mantidos em ordem sequencial (índice 1..N por temporada),
+# usados posteriormente com Get-NomeArquivoEpisodio -Temporada <Numero> -Episodio <indice>.
+function Obter-TemporadasEAcoes {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$UrlPrincipal
+    )
+
+    try {
+        Write-Log -Level Debug -Message "AnimesOnlineCC: acessando página principal: $UrlPrincipal"
+
+        $webRequest = Invoke-WebRequest -Uri $UrlPrincipal -Headers (Get-Headers-AnimesOnlineCc-Pagina) -UseBasicParsing
+        $html = $webRequest.Content
+
+        # Divide o HTML pelos blocos de temporada (<div class="se-c">);
+        # cada parte após o índice 0 corresponde ao conteúdo de uma temporada
+        $partes = $html -split '<div class="se-c">'
+        $resultado = @()
+
+        for ($i = 1; $i -lt $partes.Count; $i++) {
+            $tempHtml = $partes[$i]
+
+            # Número da temporada: <span class="se-t ...">N</span>
+            $numMatch = [regex]::Match($tempHtml, '<span class="se-t[^"]*">(\d+)</span>')
+            $numeroTemporada = if ($numMatch.Success) { [int]$numMatch.Groups[1].Value } else { 0 }
+
+            # Título da temporada: <span class="title">Temporada N</span>
+            $tituloMatch = [regex]::Match($tempHtml, '<span class="title">([^<]+)</span>')
+            $tituloTemporada = if ($tituloMatch.Success) { $tituloMatch.Groups[1].Value.Trim() } else { "Temporada $numeroTemporada" }
+
+            # Links de episódio: <a href="URL">Episodio N</a>
+            # (o link da imagem vem antes e não contém "Episodio" no texto)
+            $episodios = [regex]::Matches($tempHtml, '<a href="([^"]+)">Episodio[^<]*</a>')
+            $listaEpisodios = @()
+            foreach ($epMatch in $episodios) {
+                $listaEpisodios += ConvertFrom-HtmlEntities -InputString $epMatch.Groups[1].Value
+            }
+
+            $resultado += [pscustomobject]@{
+                Numero       = $numeroTemporada
+                Titulo       = $tituloTemporada
+                UrlTemporada = $UrlPrincipal
+                Episodios    = $listaEpisodios
+            }
+        }
+
+        Write-Log -Level Debug -Message "AnimesOnlineCC: $($resultado.Count) temporada(s) descoberta(s)."
+        return $resultado
+    }
+    catch {
+        Write-Log -Level Error -Message "Erro ao descobrir temporadas e episódios: $_"
+        return @()
+    }
+}
+
+# Aplica o filtro de -Temporada sobre a lista normalizada:
+#   'All' → todas; número → apenas a temporada correspondente.
+# Lança erro claro se a temporada solicitada não existir na página.
+function Filtrar-Temporadas {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]]$Temporadas,
+
+        [Parameter(Mandatory = $true)]
+        [object]$Temporada
+    )
+
+    if ([string]$Temporada -ieq 'All') {
+        Write-Log -Level Debug -Message "AnimesOnlineCC: processando todas as $($Temporadas.Count) temporada(s)."
+        return $Temporadas
+    }
+
+    $numeroDesejado = [int]$Temporada
+    $filtradas = @($Temporadas | Where-Object { [int]$_.Numero -eq $numeroDesejado })
+
+    if ($filtradas.Count -eq 0) {
+        $disponiveis = ($Temporadas | ForEach-Object { $_.Numero }) -join ', '
+        if ([string]::IsNullOrWhiteSpace($disponiveis)) { $disponiveis = 'nenhuma' }
+        throw "A temporada $numeroDesejado não foi encontrada na página. Temporadas disponíveis: $disponiveis."
+    }
+
+    Write-Log -Level Debug -Message "AnimesOnlineCC: temporada $numeroDesejado selecionada ($($filtradas[0].Episodios.Count) episódio(s))."
+    return $filtradas
+}
