@@ -941,3 +941,103 @@ function Obter-VideoM3u8 {
         return $null
     }
 }
+
+# ==============================================================================
+# MÓDULO ANIMESDIGITAL — Integração com motor Segments e regra -keepTempDir (Etapa 16)
+# ==============================================================================
+# Fluxo do AnimesDigital: descoberta -> pulo de arquivos válidos -> extração m3u8
+# -> Processar-M3u8 (motor Segments). NÃO usa Invoke-Aria2cDownload.
+# -keepTempDir: padrão $true mantém <SxxExx>-TEMP; $false remove ao final (por episódio,
+# dentro de Processar-M3u8; sem cleanup global de -TEMP neste fluxo).
+function Invoke-AnimesDigitalDownload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$UrlPrincipal,
+
+        [Parameter(Mandatory = $true)]
+        [string]$TemaDir,
+
+        [Parameter(Mandatory = $true)]
+        [string]$TemporadaDir,
+
+        [bool]$KeepTempDir = $true,
+
+        [int]$ParallelLimit = 5
+    )
+
+    $episodios = @(Obter-Episodios -UrlPrincipal $UrlPrincipal)
+    if ($episodios.Count -eq 0) {
+        throw "Nenhum episódio encontrado na URL informada ($UrlPrincipal). Verifique o link."
+    }
+
+    [void](Criar-Diretorio -Caminho $TemaDir)
+    [void](Criar-Diretorio -Caminho $TemporadaDir)
+
+    $total = 0
+    $sucesso = 0
+    $pulados = 0
+    $falha = 0
+
+    $idx = 0
+    foreach ($episode in $episodios) {
+        $idx++
+        $numeroEpisodio = [int]$episode.Episode
+        if ($numeroEpisodio -lt 1) { $numeroEpisodio = $idx }
+
+        $outputPath = Get-CaminhoEpisodioAnimesDigital -TemporadaDir $TemporadaDir -Episode $numeroEpisodio
+        $episodeName = $episode.Url.TrimEnd('/').Split('/')[-1]
+
+        Write-Log -Level Info -Message "  Episódio $numeroEpisodio ($idx/$($episodios.Count)): $episodeName"
+
+        if (Test-ArquivoEpisodioValido -CaminhoArquivo $outputPath) {
+            Write-Log -Level Info -Message '    Arquivo já existe, pulando...'
+            $pulados++
+            $sucesso++
+            $total++
+            continue
+        }
+
+        $total++
+
+        $videoUrl = Obter-VideoM3u8 -EpisodePageUrl $episode.Url
+        if ($videoUrl -eq 'manual') {
+            $falha++
+            Write-Log -Level Warn -Message '    Não foi possível obter o link m3u8 automaticamente.'
+            continue
+        }
+        if ([string]::IsNullOrWhiteSpace($videoUrl)) {
+            $falha++
+            Write-Log -Level Warn -Message '    URL m3u8 vazia/inválida; episódio ignorado.'
+            continue
+        }
+
+        # Integração: Obter-VideoM3u8 -> Processar-M3u8 (motor Segments)
+        # keepTempDir/parallelLimit/referer propagados explicitamente; sem aria2c.
+        $ok = Processar-M3u8 -M3u8Url $videoUrl -OutputPath $outputPath `
+            -Headers (Get-Headers-AnimesDigital-Cdn) `
+            -RefererUrl $episode.Url `
+            -ParallelLimit $ParallelLimit `
+            -KeepTempDir $KeepTempDir `
+            -PreferirWebClient
+
+        if ($ok) {
+            $sucesso++
+            Write-Log -Level Info -Message '    Download concluído.'
+        }
+        else {
+            $falha++
+            Write-Log -Level Warn -Message "    Falha ao processar episódio $numeroEpisodio."
+        }
+    }
+
+    # Regra -keepTempDir (MEMORY.md): por padrão mantém <SxxExx>-TEMP.
+    # Remove-PastasTemporarias só remove quando KeepTempDir=$false E FluxoComSegmentos.
+    Remove-PastasTemporarias -Diretorio $TemporadaDir -KeepTempDir $KeepTempDir -FluxoComSegmentos
+
+    return [pscustomobject]@{
+        Total   = $total
+        Sucesso = $sucesso
+        Pulados = $pulados
+        Falhas  = $falha
+    }
+}
