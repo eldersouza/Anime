@@ -1041,3 +1041,86 @@ function Invoke-AnimesDigitalDownload {
         Falhas  = $falha
     }
 }
+
+# ==============================================================================
+# CONTRATO PARA ADICIONAR NOVOS SITES (Etapa 17)
+# ==============================================================================
+# Para adicionar um novo site (ex.: MeuSite):
+# 1) Crie funções de descoberta/extração (neste arquivo ou em animesdl.site.meusite.ps1
+#    dot-sourced de forma condicional), sem duplicar o núcleo:
+#    - Descoberta: retorna episódios normalizados
+#        [pscustomobject]@{ Url = <string>; Episode = <int>; NumeroTemporada = <int> }
+#    - Extração: retorna [pscustomobject]@{ Tipo = 'Direct' | 'Hls'; Url = <string> }
+#      (campos extras como Itag/Qualidade são opcionais).
+# 2) Reutilize o núcleo comum:
+#    - Nomenclatura: Get-NomeArquivoEpisodio / Get-CaminhoDiretorioTemporario
+#    - Validação/pulo: Test-ArquivoEpisodioValido
+#    - Direto (MP4): Invoke-Aria2cDownload + Download-Video-PowerShell (fallback)
+#    - HLS/segmentos: Processar-M3u8 / Download-SegmentosEmParalelo / Invoke-FfmpegConcat
+#    - HTTP/headers: New-HeaderSet, Get-CurlHeaderArgs, Invoke-CurlToTempFile, perfis
+#    - Logging: Write-Log (Fatal/Summary sempre visíveis; Info/Debug conforme -LogLevel)
+# 3) Registre o site:
+#    - host em Resolve-Site (auto-detecção por URL);
+#    - nome em [ValidateSet] de -Site e nos [ValidateSet] das funções Resolve-*;
+#    - case no dispatch da orquestração principal abaixo.
+# 4) Saída: sempre S{Temporada:D2}E{Episodio:D2}.mp4 (Get-NomeArquivoEpisodio).
+# 5) -keepTempDir: só afeta fluxos com segmentos/HLS; downloads diretos não criam -TEMP.
+
+# ------------------------------------------------------------------------------
+# ORQUESTRAÇÃO PRINCIPAL (Etapa 17)
+# ------------------------------------------------------------------------------
+function Write-ResumoFinal {
+    param(
+        [Parameter(Mandatory = $true)][string]$Site,
+        [Parameter(Mandatory = $true)][string]$Tema,
+        [Parameter(Mandatory = $true)][string]$TemaDir,
+        [Parameter(Mandatory = $true)]$Resultado
+    )
+
+    $total = if ($null -ne $Resultado.Total) { [int]$Resultado.Total } else { 0 }
+    $sucesso = if ($null -ne $Resultado.Sucesso) { [int]$Resultado.Sucesso } else { 0 }
+    $pulados = if ($null -ne $Resultado.Pulados) { [int]$Resultado.Pulados } else { 0 }
+    $falhas = if ($null -ne $Resultado.Falhas) { [int]$Resultado.Falhas } else { 0 }
+
+    Write-Log -Level Summary -Message '========================================'
+    Write-Log -Level Summary -Message '  Download concluído!'
+    Write-Log -Level Summary -Message '========================================'
+    Write-Log -Level Summary -Message "Site: $Site"
+    Write-Log -Level Summary -Message "Tema: $Tema"
+    Write-Log -Level Summary -Message "Diretório: $TemaDir"
+    Write-Log -Level Summary -Message "Total de episódios: $total"
+    Write-Log -Level Summary -Message "Com sucesso (inclui pulados): $sucesso"
+    Write-Log -Level Summary -Message "Pulados (já existentes): $pulados"
+    Write-Log -Level Summary -Message "Falhas: $falhas"
+}
+
+try {
+    Write-Log -Level Info -Message "Site: $SiteResolvido | Tema: $Tema | URL: $URL"
+    Write-Log -Level Info -Message "Temporada: $TemporadaResolvida | keepTempDir efetivo: $keepTempDirEfetivo | parallelLimit: $parallelLimit | DownloadEngine: $DownloadEngine"
+
+    # Estrutura base (o módulo do site também garante os diretórios necessários)
+    Criar-EstruturaDeDiretorios -TemaDir $TemaDir -TemporadaDir $TemporadaDir
+
+    $resultado = $null
+    switch ($SiteResolvido) {
+        'AnimesOnlineCC' {
+            # keepTempDir não tem efeito (download direto, sem -TEMP)
+            $resultado = Invoke-AnimesOnlineCcDownload -UrlPrincipal $URL -TemaDir $TemaDir `
+                -Temporada $TemporadaResolvida -Connections $ConnectionsPerServer -ChunkSize $ChunkSize
+        }
+        'AnimesDigital' {
+            # Fluxo HLS/Segments; -keepTempDir padrão mantém <SxxExx>-TEMP
+            $resultado = Invoke-AnimesDigitalDownload -UrlPrincipal $URL -TemaDir $TemaDir -TemporadaDir $TemporadaDir `
+                -KeepTempDir $keepTempDirEfetivo -ParallelLimit $parallelLimit
+        }
+        default {
+            throw "Site não suportado no dispatch: '$SiteResolvido'."
+        }
+    }
+
+    Write-ResumoFinal -Site $SiteResolvido -Tema $Tema -TemaDir $TemaDir -Resultado $resultado
+}
+catch {
+    Write-Log -Level Fatal -Message "Erro fatal: $_"
+    exit 1
+}
