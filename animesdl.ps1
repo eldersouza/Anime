@@ -133,7 +133,7 @@ $CurlExe = "$env:SystemRoot\System32\curl.exe"
 $BaseDir = Get-Location
 
 # Configurações de download direto (aria2c)
-$ConnectionsPerServer = $parallelLimit # Conexões paralelas por URL (aria2c -x), alinhado a -parallelLimit
+$ConnectionsPerServer = $parallelLimit # Conexões/splits por URL (aria2c -x e -s), alinhado a -parallelLimit
 $ChunkSize = 1048576                   # Tamanho do chunk (1 MB)
 
 # ==============================================================================

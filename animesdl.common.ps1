@@ -549,6 +549,8 @@ function ConvertFrom-HtmlEntities {
 # Download direto multi-threaded com aria2c, independente de site.
 # Headers são passados como --header="Nome: Valor"; -Connections vem de
 # $ConnectionsPerServer (que por sua vez reflete -parallelLimit).
+# Importante: aria2c só abre mais conexões se -s (--split) acompanhar -x
+# (--max-connection-per-server); o padrão de -s é 5 e o limite de -x é 16.
 function Invoke-Aria2cDownload {
     param(
         [Parameter(Mandatory = $true)]
@@ -578,8 +580,12 @@ function Invoke-Aria2cDownload {
             [void](Criar-Diretorio -Caminho $diretorio)
         }
 
+        # aria2c aceita no máximo 16 conexões por servidor (-x) e usa -s=5 por padrão;
+        # alinhar ambos a -parallelLimit (limitado a 16) permite escalar além de 5 splits.
+        $conexoesAria2 = [Math]::Min([Math]::Max($Connections, 1), 16)
         $arguments = @(
-            '-x', $Connections.ToString(),
+            '-x', $conexoesAria2.ToString(),
+            '-s', $conexoesAria2.ToString(),
             '-j', '1',
             '-k', "$ChunkSize"
         )
@@ -602,7 +608,7 @@ function Invoke-Aria2cDownload {
 
         $arguments += $Url
 
-        Write-Log -Level Debug -Message "aria2c: $Url -> $OutputPath (conexões: $Connections)"
+        Write-Log -Level Debug -Message "aria2c: $Url -> $OutputPath (conexões/splits: $conexoesAria2)"
         $process = Start-Process -FilePath $aria2cPath -ArgumentList $arguments -NoNewWindow -Wait -PassThru
 
         if ($process.ExitCode -eq 0 -and (Test-ArquivoEpisodioValido -CaminhoArquivo $OutputPath)) {
