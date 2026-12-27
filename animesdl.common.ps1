@@ -1053,3 +1053,242 @@ function Processar-M3u8 {
         }
     }
 }
+
+# ==============================================================================
+# FUNÇÕES COMUNS - Etapa 20: extrator genérico de Player Blogspot/Blogger
+# ==============================================================================
+# Contrato reutilizável por qualquer site (sem dependência de host específico):
+#   - Entrada aceita: URL de post Blogspot/Blogger, URL de iframe com segmento
+#     base64 que codifica a URL do blog (ex.: .../aHR0cHM6Ly9.../5/bg.mp4?p=2),
+#     ou diretamente um token https://<subdominio>.blogger.com/video.g?token=...
+#   - Posts com vários vídeos: seleção por rótulo "EpNN"/"Episódio N" ou,
+#     na ausência de rótulo, pelo índice 1-based informado em -Episode.
+#   - Saída normalizada: { Tipo = 'Direct'; Url; Itag; Qualidade } ou $null.
+#   - Seleção de qualidade dinâmica por itags + $QualityRank (mesma regra do
+#     AnimesOnlineCC), reaproveitando ConvertFrom-UnicodeEscape/HtmlEntities.
+
+# Mapa de prioridade de qualidade (menor número = maior prioridade)
+function Get-BloggerQualityRank {
+    return @{
+        '138' = 1;  '137' = 2;  '136' = 3;  '22'  = 4;
+        '135' = 5;  '59'  = 6;  '35'  = 7;  '134' = 8;
+        '18'  = 9;  '34'  = 10; '43'  = 11; '133' = 12;
+        '5'   = 13; '36'  = 14; '17'  = 15; '160' = 16
+    }
+}
+
+function Get-BloggerQualidadeLabel {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Itag
+    )
+
+    $qualidade = switch ($Itag) {
+        '138' { '4K (2160p) MP4' }
+        '137' { '1080p MP4' }
+        '136' { '720p MP4 (DASH)' }
+        '22'  { '720p MP4' }
+        '135' { '480p MP4 (DASH)' }
+        '59'  { '480p MP4' }
+        '35'  { '480p FLV' }
+        '134' { '360p MP4 (DASH)' }
+        '18'  { '360p MP4' }
+        '34'  { '360p FLV' }
+        '43'  { '360p WebM' }
+        '133' { '240p MP4 (DASH)' }
+        '5'   { '240p FLV' }
+        '36'  { '240p 3GP' }
+        '17'  { '144p 3GP' }
+        '160' { '144p MP4 (DASH)' }
+        default { "itag $Itag" }
+    }
+    return $qualidade
+}
+
+# Se algum segmento do caminho for uma URL http(s) codificada em base64/base64url,
+# devolve a URL decodificada; caso contrário devolve a entrada inalterada.
+function ConvertFrom-BlogspotEncodedUrl {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Url
+    )
+
+    $semQuery = ($Url.Trim() -split '[?#]')[0]
+    foreach ($segmento in ($semQuery -split '/')) {
+        if ($segmento -notmatch '^[A-Za-z0-9_\-=+]{16,}$') { continue }
+        $base64 = $segmento.Replace('-', '+').Replace('_', '/')
+        switch ($base64.Length % 4) {
+            2 { $base64 += '==' }
+            3 { $base64 += '=' }
+        }
+        try {
+            $decodificado = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($base64))
+            if ($decodificado -match '^https?://') { return $decodificado.Trim() }
+        }
+        catch {
+            # Segmento não é base64 válido; tenta o próximo
+        }
+    }
+    return $Url.Trim()
+}
+
+# Varre iframes de um HTML e devolve as URLs Blogspot/Blogger (inclusive as
+# codificadas em base64 no caminho), sem duplicatas.
+function Get-BlogspotUrlsFromHtml {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Html
+    )
+
+    $htmlDecodificado = ConvertFrom-HtmlEntities -InputString $Html
+    $encontradas = @()
+
+    $iframes = [regex]::Matches($htmlDecodificado, '(?is)<iframe[^>]*?\bsrc=["'']([^"'']+)["'']')
+    foreach ($iframe in $iframes) {
+        $src = $iframe.Groups[1].Value.Trim()
+        if ($src -match '^//') { $src = "https:$src" }
+        if (-not ($src -match '^https?://')) { continue }
+
+        $resolvida = ConvertFrom-BlogspotEncodedUrl -Url $src
+        if ($resolvida -match '(?i)(?:blogspot\.com|blogger\.com)') {
+            $encontradas += $resolvida
+        }
+    }
+
+    return @($encontradas | Select-Object -Unique)
+}
+
+# Devolve a URL do token blogger.com/video.g?token=... de um post Blogspot,
+# selecionando pelo rótulo do episódio ("EpNN"/"Episódio N") ou pelo índice.
+function Get-BlogspotVideoTokenUrl {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Html,
+
+        [int]$Episode = 0
+    )
+
+    $htmlDecodificado = [System.Net.WebUtility]::HtmlDecode($Html)
+    $pattern = '(?is)(?<pre>.*?)<iframe[^>]*?\bsrc=["''](?<src>https?://[^"'']*blogger\.com/video\.g\?token=[^"'']+)["'']'
+    $matches = @([regex]::Matches($htmlDecodificado, $pattern))
+    if ($matches.Count -eq 0) { return $null }
+    if ($Episode -le 0) { return (ConvertFrom-HtmlEntities -InputString $matches[0].Groups['src'].Value) }
+
+    $itens = @()
+    $ordem = 0
+    foreach ($m in $matches) {
+        $ordem++
+        $textoAnterior = ($m.Groups['pre'].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim()
+        $epMatch = [regex]::Matches($textoAnterior, '(?i)(?:Ep|Epis[oó]dio)\s*0*(\d+)') | Select-Object -Last 1
+        $numeroEpisodio = if ($null -ne $epMatch -and $epMatch.Success) { [int]$epMatch.Groups[1].Value } else { 0 }
+        $itens += [pscustomobject]@{
+            Ordem    = $ordem
+            Episodio = $numeroEpisodio
+            Url      = (ConvertFrom-HtmlEntities -InputString $m.Groups['src'].Value)
+        }
+    }
+
+    $porRotulo = @($itens | Where-Object { $_.Episodio -eq $Episode })
+    if ($porRotulo.Count -gt 0) { return $porRotulo[0].Url }
+
+    $porOrdem = @($itens | Where-Object { $_.Ordem -eq $Episode })
+    if ($porOrdem.Count -gt 0) { return $porOrdem[0].Url }
+
+    return $null
+}
+
+# Extrator genérico: do post/token Blogspot/Blogger ao melhor link direto de vídeo.
+# -Headers: hashtable opcional (padrão: User-Agent do Firefox + Accept).
+# -Episode: 1-based, usado para escolher o vídeo correto em posts com vários iframes.
+function Get-BloggerVideoLink {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BloggerOrBlogspotUrl,
+
+        [hashtable]$Headers,
+
+        [int]$Episode = 0,
+
+        [string]$Referer = ''
+    )
+
+    try {
+        $ua = if (-not [string]::IsNullOrWhiteSpace($script:FirefoxUserAgent)) { $script:FirefoxUserAgent } else { 'Mozilla/5.0' }
+        if ($null -eq $Headers -or $Headers.Count -eq 0) {
+            $Headers = @{ 'User-Agent' = $ua; 'Accept' = 'application/json, text/plain, */*' }
+        }
+        $headersRequisicao = @{}
+        foreach ($chave in $Headers.Keys) { $headersRequisicao[$chave] = $Headers[$chave] }
+        if (-not [string]::IsNullOrWhiteSpace($Referer) -and -not $headersRequisicao.ContainsKey('Referer')) {
+            $headersRequisicao['Referer'] = $Referer
+        }
+
+        $urlResolvida = ConvertFrom-BlogspotEncodedUrl -Url $BloggerOrBlogspotUrl
+        $tokenUrl = $null
+
+        if ($urlResolvida -match '(?i)blogger\.com/video\.g\?token=') {
+            $tokenUrl = $urlResolvida
+        }
+        elseif ($urlResolvida -match '(?i)(?:blogspot\.com|blogger\.com)') {
+            Write-Log -Level Debug -Message "Blogger/Blogspot: lendo post de vídeos: $urlResolvida"
+            $respostaPost = Invoke-WebRequest -Uri $urlResolvida -Headers $headersRequisicao -UseBasicParsing
+            $tokenUrl = Get-BlogspotVideoTokenUrl -Html $respostaPost.Content -Episode $Episode
+            if ([string]::IsNullOrWhiteSpace($tokenUrl)) {
+                Write-Log -Level Warn -Message "Blogger/Blogspot: nenhum iframe de vídeo encontrado no post (episódio $Episode): $urlResolvida"
+                return $null
+            }
+        }
+        else {
+            Write-Log -Level Warn -Message "Blogger/Blogspot: URL não reconhecida como post ou token: $urlResolvida"
+            return $null
+        }
+
+        Write-Log -Level Debug -Message "Blogger/Blogspot: token de vídeo: $tokenUrl"
+        $respostaToken = Invoke-WebRequest -Uri $tokenUrl -Headers $headersRequisicao -UseBasicParsing
+        $conteudoDecodificado = ConvertFrom-HtmlEntities -InputString (ConvertFrom-UnicodeEscape -InputString $respostaToken.Content)
+
+        $itagsDisponiveis = @()
+        foreach ($m in [regex]::Matches($conteudoDecodificado, '&itag=(\d+)')) {
+            $itagVal = $m.Groups[1].Value
+            if ($itagsDisponiveis -notcontains $itagVal) { $itagsDisponiveis += $itagVal }
+        }
+        if ($itagsDisponiveis.Count -eq 0) {
+            Write-Log -Level Warn -Message 'Blogger/Blogspot: nenhum itag de vídeo encontrado na resposta do token.'
+            return $null
+        }
+
+        $qualityRank = Get-BloggerQualityRank
+        $itagsOrdenados = @($itagsDisponiveis | Sort-Object {
+            if ($qualityRank.ContainsKey($_)) { $qualityRank[$_] } else { 999 - [int]$_ }
+        })
+
+        # Isola cada URL candidata (delimitada por aspas/espaço/escape) antes de
+        # filtrar pelo itag, evitando capturar trechos entre URLs consecutivas.
+        $urlsVideoplayback = @(
+            [regex]::Matches($conteudoDecodificado, 'https://[^"''\s\\<>\[\]]*googlevideo\.com/videoplayback\?[^"''\s\\<>\[\]]*') |
+                ForEach-Object { $_.Groups[0].Value }
+        )
+
+        foreach ($itag in $itagsOrdenados) {
+            $padraoItag = '[?&]itag=' + $itag + '(?![0-9])'
+            $videoUrl = @($urlsVideoplayback | Where-Object { $_ -match $padraoItag } | Select-Object -First 1)
+            if ($videoUrl.Count -gt 0) {
+                $qualidade = Get-BloggerQualidadeLabel -Itag $itag
+                Write-Log -Level Debug -Message "Blogger/Blogspot: qualidade selecionada: $qualidade (itag $itag)"
+                return [pscustomobject]@{
+                    Tipo      = 'Direct'
+                    Url       = $videoUrl[0]
+                    Itag      = $itag
+                    Qualidade = $qualidade
+                }
+            }
+        }
+
+        Write-Log -Level Warn -Message 'Blogger/Blogspot: nenhuma URL googlevideo.com encontrada para os itags disponíveis.'
+        return $null
+    }
+    catch {
+        Write-Log -Level Error -Message "Blogger/Blogspot: erro ao extrair vídeo de $BloggerOrBlogspotUrl : $_"
+        return $null
+    }
+}

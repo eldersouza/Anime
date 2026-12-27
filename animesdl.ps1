@@ -487,85 +487,17 @@ function Get-HighestQualityVideoLink {
         $videoTokenUrl = $iframeMatch.Groups[1].Value
         Write-Log -Level Debug -Message "AnimesOnlineCC: token de vídeo encontrado: $videoTokenUrl"
 
-        $bloggerResponse = Invoke-WebRequest -Uri $videoTokenUrl -Headers (Get-Headers-AnimesOnlineCc-Blogger) -UseBasicParsing
+        # Reutiliza o extrator genérico de Blogger/Blogspot (Etapa 20)
+        $video = Get-BloggerVideoLink -BloggerOrBlogspotUrl $videoTokenUrl -Headers (Get-Headers-AnimesOnlineCc-Blogger)
 
-        $decodedContent = ConvertFrom-UnicodeEscape -InputString $bloggerResponse.Content
-        $decodedContent = ConvertFrom-HtmlEntities -InputString $decodedContent
-
-        # Descobre TODOS os itags disponíveis na resposta (dinâmico: 1080p, 4K, etc.)
-        $availableItags = @()
-        foreach ($m in [regex]::Matches($decodedContent, '&itag=(\d+)')) {
-            $itagVal = $m.Groups[1].Value
-            if ($availableItags -notcontains $itagVal) {
-                $availableItags += $itagVal
-            }
-        }
-
-        if ($availableItags.Count -eq 0) {
-            Write-Log -Level Warn -Message "Nenhum itag de vídeo encontrado na resposta do Blogger para: $EpisodePageUrl"
+        if ($null -eq $video -or [string]::IsNullOrWhiteSpace($video.Url)) {
             return $null
         }
 
-        # Mapa de prioridade de qualidade (menor número = maior prioridade)
-        # 138 = 4K, 137 = 1080p, 136 = 720p DASH, 22 = 720p MP4, 18 = 360p MP4, ...
-        $QualityRank = @{
-            '138' = 1;  '137' = 2;  '136' = 3;  '22'  = 4;
-            '135' = 5;  '59'  = 6;  '35'  = 7;  '134' = 8;
-            '18'  = 9;  '34'  = 10; '43'  = 11; '133' = 12;
-            '5'   = 13; '36'  = 14; '17'  = 15; '160' = 16
-        }
+        Write-Log -Level Debug -Message "AnimesOnlineCC: qualidade selecionada: $($video.Qualidade) (itag $($video.Itag))"
+        Write-Log -Level Debug -Message "AnimesOnlineCC: URL de vídeo: $($video.Url)"
 
-        # Itags não mapeados ficam por último, ordenados numericamente decrescente
-        $sortedItags = $availableItags | Sort-Object {
-            if ($QualityRank.ContainsKey($_)) { $QualityRank[$_] } else { 999 - [int]$_ }
-        }
-
-        $videoUrl = $null
-        $selectedItag = $null
-        foreach ($itag in $sortedItags) {
-            $pattern = 'https://[^"]*googlevideo\.com/videoplayback\?[^"]*&itag=' + $itag + '[^"]*'
-            $urlMatch = [regex]::Match($decodedContent, $pattern)
-            if ($urlMatch.Success) {
-                $videoUrl = $urlMatch.Groups[0].Value.TrimEnd('"', ',', ']', '}', ' ')
-                $selectedItag = $itag
-                break
-            }
-        }
-
-        if (-not $videoUrl) {
-            Write-Log -Level Warn -Message "Não foi possível extrair URL de vídeo para nenhum itag disponível em: $EpisodePageUrl"
-            return $null
-        }
-
-        $qualityLabel = switch ($selectedItag) {
-            '138' { '4K (2160p) MP4' }
-            '137' { '1080p MP4' }
-            '136' { '720p MP4 (DASH)' }
-            '22'  { '720p MP4' }
-            '135' { '480p MP4 (DASH)' }
-            '59'  { '480p MP4' }
-            '35'  { '480p FLV' }
-            '134' { '360p MP4 (DASH)' }
-            '18'  { '360p MP4' }
-            '34'  { '360p FLV' }
-            '43'  { '360p WebM' }
-            '133' { '240p MP4 (DASH)' }
-            '5'   { '240p FLV' }
-            '36'  { '240p 3GP' }
-            '17'  { '144p 3GP' }
-            '160' { '144p MP4 (DASH)' }
-            default { "itag $selectedItag" }
-        }
-
-        Write-Log -Level Debug -Message "AnimesOnlineCC: itags disponíveis: $($availableItags -join ', '); selecionado: $qualityLabel (itag $selectedItag)"
-        Write-Log -Level Debug -Message "AnimesOnlineCC: URL de vídeo: $videoUrl"
-
-        return [pscustomobject]@{
-            Tipo      = 'Direct'
-            Url       = $videoUrl
-            Itag      = $selectedItag
-            Qualidade = $qualityLabel
-        }
+        return $video
     }
     catch {
         Write-Log -Level Error -Message "Erro ao processar $EpisodePageUrl : $_"
@@ -944,7 +876,75 @@ function Obter-VideoM3u8 {
 }
 
 # ==============================================================================
-# MÓDULO ANIMESDIGITAL — Integração com motor Segments e regra -keepTempDir (Etapa 16)
+# MÓDULO ANIMESDIGITAL - Fallback Player 2 (Blogspot/Blogger) (Etapa 20)
+# ==============================================================================
+# Quando o Player FHD (m3u8/HLS) não estiver disponível, tenta os iframes
+# Blogspot/Blogger da página do episódio usando o extrator genérico
+# Get-BloggerVideoLink e o download direto (aria2c + fallback PowerShell).
+function Invoke-AnimesDigitalBlogspotFallback {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$EpisodePageUrl,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OutputPath,
+
+        [Parameter(Mandatory = $true)]
+        [int]$Episode,
+
+        [int]$ParallelLimit = 5,
+
+        [int]$ChunkSize = 1048576
+    )
+
+    try {
+        $pagina = Invoke-WebRequest -Uri $EpisodePageUrl -Headers (Get-Headers-AnimesDigital-Pagina) -UseBasicParsing
+        $blogspotUrls = @(Get-BlogspotUrlsFromHtml -Html $pagina.Content)
+        if ($blogspotUrls.Count -eq 0) {
+            Write-Log -Level Debug -Message "AnimesDigital: nenhum iframe Blogspot/Blogger encontrado em $EpisodePageUrl"
+            return $false
+        }
+
+        $headersDownload = @{ 'User-Agent' = $FirefoxUserAgent }
+        $headersBlogger = Get-Headers-AnimesOnlineCc-Blogger
+
+        foreach ($blogspotUrl in $blogspotUrls) {
+            Write-Log -Level Info -Message "AnimesDigital: tentando Player 2 (Blogspot/Blogger) para o episódio $Episode..."
+            $video = Get-BloggerVideoLink -BloggerOrBlogspotUrl $blogspotUrl `
+                -Headers $headersBlogger `
+                -Episode $Episode `
+                -Referer $EpisodePageUrl
+
+            if ($null -eq $video -or [string]::IsNullOrWhiteSpace($video.Url)) {
+                Write-Log -Level Debug -Message "AnimesDigital: falha ao extrair vídeo do Blogspot: $blogspotUrl"
+                continue
+            }
+
+            Write-Log -Level Info -Message "AnimesDigital: Player 2 selecionado: $($video.Qualidade) (itag $($video.Itag))"
+            $ok = Invoke-Aria2cDownload -Url $video.Url -OutputPath $OutputPath `
+                -Headers $headersDownload -Connections $ParallelLimit -ChunkSize $ChunkSize
+
+            if (-not $ok) {
+                Write-Log -Level Debug -Message 'AnimesDigital: aria2c indisponível ou falhou no Player 2; tentando download via PowerShell...'
+                $ok = Download-Video-PowerShell -Url $video.Url -OutputPath $OutputPath -Headers $headersDownload
+            }
+
+            if ($ok -and (Test-ArquivoEpisodioValido -CaminhoArquivo $OutputPath)) {
+                $tamanho = [math]::Round(((Get-Item -LiteralPath $OutputPath).Length / 1MB), 2)
+                Write-Log -Level Info -Message "Download concluído: $OutputPath ($tamanho MB)"
+                return $true
+            }
+        }
+        return $false
+    }
+    catch {
+        Write-Log -Level Info -Message "Erro ao processar Player 2 (Blogspot/Blogger) em $EpisodePageUrl : $_"
+        return $false
+    }
+}
+
+# ==============================================================================
+# MÓDULO ANIMESDIGITAL - Integração com motor Segments e regra -keepTempDir (Etapa 16)
 # ==============================================================================
 # Fluxo do AnimesDigital: descoberta -> pulo de arquivos válidos -> extração m3u8
 # -> Processar-M3u8 (motor Segments). NÃO usa Invoke-Aria2cDownload.
@@ -1000,27 +1000,28 @@ function Invoke-AnimesDigitalDownload {
 
         $total++
 
+        $ok = $false
         $videoUrl = Obter-VideoM3u8 -EpisodePageUrl $episode.Url
-        if ($videoUrl -eq 'manual') {
-            $falha++
-            Write-Log -Level Warn -Message '    Não foi possível obter o link m3u8 automaticamente.'
-            continue
+        if ($videoUrl -eq 'manual' -or [string]::IsNullOrWhiteSpace($videoUrl)) {
+            Write-Log -Level Debug -Message '    Playlist m3u8 não disponível; tentando Player 2 (Blogspot/Blogger).'
         }
-        if ([string]::IsNullOrWhiteSpace($videoUrl)) {
-            $falha++
-            Write-Log -Level Warn -Message '    URL m3u8 vazia/inválida; episódio ignorado.'
-            continue
+        else {
+            # Integração: Obter-VideoM3u8 -> Processar-M3u8 (motor Segments)
+            # keepTempDir/parallelLimit/referer propagados explicitamente; sem aria2c.
+            $ok = Processar-M3u8 -M3u8Url $videoUrl -OutputPath $outputPath `
+                -Headers (Get-Headers-AnimesDigital-Cdn) `
+                -RefererUrl $episode.Url `
+                -ParallelLimit $ParallelLimit `
+                -KeepTempDir $KeepTempDir `
+                -PreferirWebClient
         }
 
-        # Integração: Obter-VideoM3u8 -> Processar-M3u8 (motor Segments)
-        # keepTempDir/parallelLimit/referer propagados explicitamente; sem aria2c.
-        $ok = Processar-M3u8 -M3u8Url $videoUrl -OutputPath $outputPath `
-            -Headers (Get-Headers-AnimesDigital-Cdn) `
-            -RefererUrl $episode.Url `
-            -ParallelLimit $ParallelLimit `
-            -KeepTempDir $KeepTempDir `
-            -PreferirWebClient
-
+        # Fallback (Etapa 20): Player 2 (Blogspot/Blogger) quando o Player FHD falhar
+        if (-not $ok) {
+            $ok = Invoke-AnimesDigitalBlogspotFallback -EpisodePageUrl $episode.Url `
+                -OutputPath $outputPath -Episode $numeroEpisodio `
+                -ParallelLimit $ParallelLimit -ChunkSize $ChunkSize
+        }
         if ($ok) {
             $sucesso++
             Write-Log -Level Info -Message '    Download concluído.'
@@ -1058,6 +1059,10 @@ function Invoke-AnimesDigitalDownload {
 #    - Validação/pulo: Test-ArquivoEpisodioValido
 #    - Direto (MP4): Invoke-Aria2cDownload + Download-Video-PowerShell (fallback)
 #    - HLS/segmentos: Processar-M3u8 / Download-SegmentosEmParalelo / Invoke-FfmpegConcat
+#    - Player Blogspot/Blogger (genérico): Get-BlogspotUrlsFromHtml,
+#      Get-BlogspotVideoTokenUrl e Get-BloggerVideoLink (aceita post com múltiplos
+#      vídeos via -Episode, iframe base64-encapsulado ou token blogger.com/video.g;
+#      devolve { Tipo='Direct'; Url; Itag; Qualidade })
 #    - HTTP/headers: New-HeaderSet, Get-CurlHeaderArgs, Invoke-CurlToTempFile, perfis
 #    - Logging: Write-Log (Fatal/Summary sempre visíveis; Info/Debug conforme -LogLevel)
 # 3) Registre o site:
