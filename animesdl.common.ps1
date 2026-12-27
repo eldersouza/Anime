@@ -974,7 +974,7 @@ function Processar-M3u8 {
         if ([string]::IsNullOrEmpty($m3u8Content)) {
             $tempM3u8 = Invoke-CurlToTempFile -Url $M3u8Url -Headers $headersM3u8 -Suffix '.m3u8' -TimeoutSec 30
             if ([string]::IsNullOrEmpty($tempM3u8)) {
-                Write-Log -Level Error -Message "Falha ao baixar arquivo m3u8: $M3u8Url"
+                Write-Log -Level Info -Message "Falha ao baixar arquivo m3u8: $M3u8Url"
                 return $false
             }
             try {
@@ -986,6 +986,17 @@ function Processar-M3u8 {
         }
 
         $normalizedContent = $m3u8Content -replace "`r`n", "`n" -replace "`r", "`n"
+
+        # Valida que a resposta é uma playlist HLS real (evita tratar HTML/erro 520 como segmentos)
+        $conteudoTrim = $normalizedContent.TrimStart()
+        if ($conteudoTrim -notmatch '(?m)^#EXTM3U\b') {
+            $amostra = ($conteudoTrim -replace '\s+', ' ')
+            if ($amostra.Length -gt 160) { $amostra = $amostra.Substring(0, 160) + '...' }
+            Write-Log -Level Info -Message "Resposta não é playlist m3u8 válida (possível stream indisponível/erro do CDN): $M3u8Url"
+            Write-Log -Level Debug -Message "Amostra da resposta m3u8 inválida: $amostra"
+            return $false
+        }
+
         $segmentLines = @()
         foreach ($linha in ($normalizedContent -split "`n")) {
             $trimmed = $linha.Trim()
@@ -995,7 +1006,7 @@ function Processar-M3u8 {
         }
 
         if ($segmentLines.Count -eq 0) {
-            Write-Log -Level Error -Message "Nenhum segmento encontrado no m3u8: $M3u8Url"
+            Write-Log -Level Info -Message "Nenhum segmento encontrado no m3u8: $M3u8Url"
             return $false
         }
 
@@ -1012,7 +1023,7 @@ function Processar-M3u8 {
             -CurlPath $CurlExe -ParallelLimit $ParallelLimit
 
         if ($resultado.Sucesso -eq 0) {
-            Write-Log -Level Error -Message 'Nenhum segmento foi baixado com sucesso.'
+            Write-Log -Level Info -Message 'Nenhum segmento foi baixado com sucesso.'
             return $false
         }
         if ($resultado.Sucesso -ne $resultado.Total) {
@@ -1032,7 +1043,7 @@ function Processar-M3u8 {
         return $ok
     }
     catch {
-        Write-Log -Level Error -Message "Erro ao processar m3u8 ($M3u8Url): $_"
+        Write-Log -Level Info -Message "Erro ao processar m3u8 ($M3u8Url): $_"
         return $false
     }
     finally {

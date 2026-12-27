@@ -1027,7 +1027,7 @@ function Invoke-AnimesDigitalDownload {
         }
         else {
             $falha++
-            Write-Log -Level Warn -Message "    Falha ao processar episódio $numeroEpisodio."
+            Write-Log -Level Info -Message "    Falha ao processar episódio $numeroEpisodio."
         }
     }
 
