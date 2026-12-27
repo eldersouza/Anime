@@ -38,6 +38,20 @@
 #   - $false       : remove a pasta "<NomeDoEpisódio>-TEMP" ao final
 #   - No AnimesOnlineCC o parâmetro é ignorado (download direto, sem segmentos)
 #
+# Regra de -Episodio (Etapa 21):
+#   - Padrão 0 : baixa todos os episódios/aulas das temporadas selecionadas
+#   - N > 0    : baixa somente o episódio/aula N
+#       * AnimesOnlineCC : índice sequencial 1..N de cada temporada selecionada
+#         (com -Temporada All, aplica o mesmo número a cada temporada);
+#       * AnimesDigital  : número real do episódio descoberto na página.
+#
+# Regra de -DiretorioSaida (Etapa 21):
+#   - Vazio (padrão) : <BaseDir>\<Tema>\Temporada X\S{Temporada:D2}E{Episodio:D2}.mp4
+#   - Informado      : pasta final exata dos arquivos (mesma semântica de
+#     tests\Test-AnimesDL-Player2.ps1), sem anexar <Tema>\Temporada X;
+#     no AnimesOnlineCC com -Temporada All cria subpastas "Temporada N" para
+#     evitar colisão de nomes. Caminho relativo resolvido a partir do diretório atual.
+#
 # Política de log:
 #   - -LogLevel None  (padrão) : exibe apenas erros fatais e resumo final via Write-Host
 #   - -LogLevel Info           : + mensagens de andamento dos downloads
@@ -54,6 +68,7 @@
 #   .\animesdl.ps1 -Tema "Overgeared" -Temporada 10 -URL "https://animesdigital.org/anime/a/tempal-item-no-chikara00457" -keepTempDir $false -parallelLimit 10
 #   .\animesdl.ps1 -Tema "Overgeared" -Temporada 1 -URL "..." -Site AnimesDigital -LogLevel Info -LogFile "animesdl.log"
 #   .\animesdl.ps1 -Tema "fukigen na mononokean" -URL "..." -Temporada 1 -DownloadEngine Aria2c -LogLevel Debug
+#   .\animesdl.ps1 -Tema "Cyberpunk" -URL "https://animesdigital.org/anime/a/cyberpunk-edgerunners-2-2" -Temporada 10 -Episodio 6 -DiretorioSaida ".\Cyberpunk\Player2" -LogLevel Info
 
 # ==============================================================================
 # PARÂMETROS
@@ -88,7 +103,14 @@ param(
     [string]$LogLevel = 'None', # Política de log na console
 
     [Parameter(Mandatory = $false)]
-    [string]$LogFile            # Arquivo de log (exige -LogLevel Info ou Debug)
+    [string]$LogFile,           # Arquivo de log (exige -LogLevel Info ou Debug)
+
+    [Parameter(Mandatory = $false)]
+    [ValidateRange(0, 9999)]
+    [int]$Episodio = 0,         # 0 = todos; N > 0 = apenas aquele episódio/aula (Etapa 21)
+
+    [Parameter(Mandatory = $false)]
+    [string]$DiretorioSaida     # Pasta final exata dos arquivos (Etapa 21)
 )
 
 # ==============================================================================
@@ -296,6 +318,20 @@ try {
     $CaminhosBase = Resolve-CaminhosBase -BaseDir $BaseDir -Tema $Tema -Site $SiteResolvido -TemporadaNumero $temporadaNumeroParaCaminho
     $TemaDir = $CaminhosBase.TemaDir
     $TemporadaDir = $CaminhosBase.TemporadaDir
+
+    # Etapa 21: -DiretorioSaida é a pasta final exata (sem anexar <Tema>\Temporada X),
+    # alinhada a tests\Test-AnimesDL-Player2.ps1 e sem criar pasta do Tema órfã.
+    $DiretorioSaidaEfetiva = ''
+    if (-not [string]::IsNullOrWhiteSpace($DiretorioSaida)) {
+        $DiretorioSaidaEfetiva = if ([System.IO.Path]::IsPathRooted($DiretorioSaida)) {
+            $DiretorioSaida
+        }
+        else {
+            Join-Path (Get-Location) $DiretorioSaida
+        }
+        $TemaDir = $DiretorioSaidaEfetiva
+        $TemporadaDir = $DiretorioSaidaEfetiva
+    }
 }
 catch {
     Write-Log -Level Fatal -Message "Falha na validação dos parâmetros: $_"
@@ -523,7 +559,11 @@ function Invoke-AnimesOnlineCcDownload {
 
         [int]$Connections = 5,
 
-        [int]$ChunkSize = 1048576
+        [int]$ChunkSize = 1048576,
+
+        [int]$Episodio = 0,         # Etapa 21: 0 = todos; N > 0 = apenas a aula N
+
+        [string]$DiretorioSaida = '' # Etapa 21: pasta final exata (ou '' para padrão)
     )
 
     $temporadas = @(Obter-TemporadasEAcoes -UrlPrincipal $UrlPrincipal)
@@ -532,7 +572,26 @@ function Invoke-AnimesOnlineCcDownload {
     }
 
     $selecionadas = @(Filtrar-Temporadas -Temporadas $temporadas -Temporada $Temporada)
-    # Só cria a pasta do Tema depois de confirmar que a temporada solicitada existe
+    if ($selecionadas.Count -eq 0) {
+        throw "Nenhuma temporada corresponde a '$Temporada' na URL informada ($UrlPrincipal)."
+    }
+
+    # Etapa 21: valida a existência do episódio solicitado ANTES de criar qualquer pasta
+    if ($Episodio -gt 0) {
+        $existeEpisodio = @($selecionadas | Where-Object { @($_.Episodios).Count -ge $Episodio }).Count -gt 0
+        if (-not $existeEpisodio) {
+            Write-Log -Level Warn -Message "AnimesOnlineCC: aula/episódio $Episodio não encontrada nas temporadas selecionadas."
+            return [pscustomobject]@{
+                Total      = 1
+                Sucesso    = 0
+                Pulados    = 0
+                Falhas     = 1
+                Temporadas = $selecionadas.Count
+            }
+        }
+    }
+
+    # Só cria a pasta do Tema depois de confirmar que a temporada/aula solicitada existe
     [void](Criar-Diretorio -Caminho $TemaDir)
 
     $total = 0
@@ -542,16 +601,30 @@ function Invoke-AnimesOnlineCcDownload {
 
     foreach ($temp in $selecionadas) {
         $numero = [int]$temp.Numero
-        $temporadaDir = Join-Path $TemaDir ("Temporada $numero")
+        # Etapa 21: com -DiretorioSaida e temporada única, grava direto na pasta informada;
+        # com -Temporada All usa subpastas "Temporada N" para evitar colisão de nomes.
+        $temporadaDir = if (-not [string]::IsNullOrWhiteSpace($DiretorioSaida) -and $Temporada -ne 'All') {
+            $DiretorioSaida
+        }
+        else {
+            Join-Path $TemaDir ("Temporada $numero")
+        }
         [void](Criar-Diretorio -Caminho $temporadaDir)
 
         $episodios = @($temp.Episodios)
         $qtdEpisodios = $episodios.Count
-        $total += $qtdEpisodios
+        if ($Episodio -gt $qtdEpisodios) {
+            Write-Log -Level Debug -Message "AnimesOnlineCC: temporada $numero possui menos de $Episodio aula(s); ignorando."
+            continue
+        }
+
+        $inicio = if ($Episodio -gt 0) { $Episodio } else { 1 }
+        $fim = if ($Episodio -gt 0) { $Episodio } else { $qtdEpisodios }
+        $total += ($fim - $inicio + 1)
 
         Write-Log -Level Info -Message "AnimesOnlineCC: $($temp.Titulo) ($qtdEpisodios aula(s))"
 
-        for ($idx = 1; $idx -le $qtdEpisodios; $idx++) {
+        for ($idx = $inicio; $idx -le $fim; $idx++) {
             $nomeArquivo = Get-NomeArquivoEpisodio -Temporada $numero -Episodio $idx
             $caminhoArquivo = Join-Path $temporadaDir $nomeArquivo
             $urlEpisodio = $episodios[$idx - 1]
@@ -963,7 +1036,11 @@ function Invoke-AnimesDigitalDownload {
 
         [bool]$KeepTempDir = $true,
 
-        [int]$ParallelLimit = 5
+        [int]$ParallelLimit = 5,
+
+        [int]$Episodio = 0,         # Etapa 21: 0 = todos; N > 0 = apenas o episódio N
+
+        [string]$DiretorioSaida = '' # Etapa 21: pasta final exata (ou '' para padrão)
     )
 
     $episodios = @(Obter-Episodios -UrlPrincipal $UrlPrincipal)
@@ -971,8 +1048,20 @@ function Invoke-AnimesDigitalDownload {
         throw "Nenhum episódio encontrado na URL informada ($UrlPrincipal). Verifique o link."
     }
 
-    [void](Criar-Diretorio -Caminho $TemaDir)
-    [void](Criar-Diretorio -Caminho $TemporadaDir)
+    # Etapa 21: filtra pelo número real do episódio antes de criar qualquer pasta
+    if ($Episodio -gt 0) {
+        $episodios = @($episodios | Where-Object { [int]$_.Episode -eq $Episodio })
+        if ($episodios.Count -eq 0) {
+            Write-Log -Level Warn -Message "AnimesDigital: episódio $Episodio não encontrado na URL informada ($UrlPrincipal)."
+            return [pscustomobject]@{ Total = 1; Sucesso = 0; Pulados = 0; Falhas = 1 }
+        }
+    }
+
+    $destinoDir = if ([string]::IsNullOrWhiteSpace($DiretorioSaida)) { $TemporadaDir } else { $DiretorioSaida }
+    if ([string]::IsNullOrWhiteSpace($DiretorioSaida)) {
+        [void](Criar-Diretorio -Caminho $TemaDir)
+    }
+    [void](Criar-Diretorio -Caminho $destinoDir)
 
     $total = 0
     $sucesso = 0
@@ -985,7 +1074,7 @@ function Invoke-AnimesDigitalDownload {
         $numeroEpisodio = [int]$episode.Episode
         if ($numeroEpisodio -lt 1) { $numeroEpisodio = $idx }
 
-        $outputPath = Get-CaminhoEpisodioAnimesDigital -TemporadaDir $TemporadaDir -Episode $numeroEpisodio
+        $outputPath = Get-CaminhoEpisodioAnimesDigital -TemporadaDir $destinoDir -Episode $numeroEpisodio
         $episodeName = $episode.Url.TrimEnd('/').Split('/')[-1]
 
         Write-Log -Level Info -Message "  Episódio $numeroEpisodio ($idx/$($episodios.Count)): $episodeName"
@@ -1034,7 +1123,7 @@ function Invoke-AnimesDigitalDownload {
 
     # Regra -keepTempDir (MEMORY.md): por padrão mantém <SxxExx>-TEMP.
     # Remove-PastasTemporarias só remove quando KeepTempDir=$false E FluxoComSegmentos.
-    Remove-PastasTemporarias -Diretorio $TemporadaDir -KeepTempDir $KeepTempDir -FluxoComSegmentos
+    Remove-PastasTemporarias -Diretorio $destinoDir -KeepTempDir $KeepTempDir -FluxoComSegmentos
 
     return [pscustomobject]@{
         Total   = $total
@@ -1071,6 +1160,8 @@ function Invoke-AnimesDigitalDownload {
 #    - case no dispatch da orquestração principal abaixo.
 # 4) Saída: sempre S{Temporada:D2}E{Episodio:D2}.mp4 (Get-NomeArquivoEpisodio).
 # 5) -keepTempDir: só afeta fluxos com segmentos/HLS; downloads diretos não criam -TEMP.
+# 6) -Episodio / -DiretorioSaida (Etapa 21): opcionais, propagados pelo dispatch a
+#    ambos os módulos; módulos novos devem aceitá-los (padrão 0 e '') para reuso.
 
 # ------------------------------------------------------------------------------
 # ORQUESTRAÇÃO PRINCIPAL (Etapa 17)
@@ -1102,7 +1193,10 @@ function Write-ResumoFinal {
 
 try {
     Write-Log -Level Info -Message "Site: $SiteResolvido | Tema: $Tema | URL: $URL"
-    Write-Log -Level Info -Message "Temporada: $TemporadaResolvida | keepTempDir efetivo: $keepTempDirEfetivo | parallelLimit: $parallelLimit | DownloadEngine: $DownloadEngine"
+    Write-Log -Level Info -Message "Temporada: $TemporadaResolvida | Episodio: $Episodio (0=todos) | keepTempDir efetivo: $keepTempDirEfetivo | parallelLimit: $parallelLimit | DownloadEngine: $DownloadEngine"
+    if (-not [string]::IsNullOrWhiteSpace($DiretorioSaidaEfetiva)) {
+        Write-Log -Level Info -Message "Diretório de saída customizado: $DiretorioSaidaEfetiva"
+    }
 
     # Estrutura de diretórios: criada pelos módulos SOMENTE após confirmar que a
     # temporada/conteúdo solicitado existe (evita criar pasta do Tema em falhas de validação).
@@ -1111,12 +1205,14 @@ try {
         'AnimesOnlineCC' {
             # keepTempDir não tem efeito (download direto, sem -TEMP)
             $resultado = Invoke-AnimesOnlineCcDownload -UrlPrincipal $URL -TemaDir $TemaDir `
-                -Temporada $TemporadaResolvida -Connections $ConnectionsPerServer -ChunkSize $ChunkSize
+                -Temporada $TemporadaResolvida -Connections $ConnectionsPerServer -ChunkSize $ChunkSize `
+                -Episodio $Episodio -DiretorioSaida $DiretorioSaidaEfetiva
         }
         'AnimesDigital' {
             # Fluxo HLS/Segments; -keepTempDir padrão mantém <SxxExx>-TEMP
             $resultado = Invoke-AnimesDigitalDownload -UrlPrincipal $URL -TemaDir $TemaDir -TemporadaDir $TemporadaDir `
-                -KeepTempDir $keepTempDirEfetivo -ParallelLimit $parallelLimit
+                -KeepTempDir $keepTempDirEfetivo -ParallelLimit $parallelLimit `
+                -Episodio $Episodio -DiretorioSaida $DiretorioSaidaEfetiva
         }
         default {
             throw "Site não suportado no dispatch: '$SiteResolvido'."
