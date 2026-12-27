@@ -6,7 +6,7 @@ node_modules/
 *.Tema/
 *.mp4
 *.m3u8
-2011 - Mahou Shoujo - Madoka Magica/
-Pluto/
-Tsuki/
-Tsuki ga Michibiku Isekai Douchuu/
+*.webp
+*.ts
+*.aria2
+*.log

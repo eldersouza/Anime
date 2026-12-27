@@ -600,6 +600,7 @@ function Invoke-AnimesOnlineCcDownload {
     }
 
     $selecionadas = @(Filtrar-Temporadas -Temporadas $temporadas -Temporada $Temporada)
+    # Só cria a pasta do Tema depois de confirmar que a temporada solicitada existe
     [void](Criar-Diretorio -Caminho $TemaDir)
 
     $total = 0
@@ -1098,9 +1099,8 @@ try {
     Write-Log -Level Info -Message "Site: $SiteResolvido | Tema: $Tema | URL: $URL"
     Write-Log -Level Info -Message "Temporada: $TemporadaResolvida | keepTempDir efetivo: $keepTempDirEfetivo | parallelLimit: $parallelLimit | DownloadEngine: $DownloadEngine"
 
-    # Estrutura base (o módulo do site também garante os diretórios necessários)
-    Criar-EstruturaDeDiretorios -TemaDir $TemaDir -TemporadaDir $TemporadaDir
-
+    # Estrutura de diretórios: criada pelos módulos SOMENTE após confirmar que a
+    # temporada/conteúdo solicitado existe (evita criar pasta do Tema em falhas de validação).
     $resultado = $null
     switch ($SiteResolvido) {
         'AnimesOnlineCC' {
