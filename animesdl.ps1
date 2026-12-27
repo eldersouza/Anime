@@ -681,7 +681,7 @@ function Invoke-AnimesOnlineCcDownload {
 # MÓDULO ANIMESDIGITAL — Descoberta de episódios (Etapa 14)
 # ==============================================================================
 # Descobre episódios na página principal, preservando a lógica do animesdigital.ps1:
-#   - blockRegex de /video/a/<id>/;
+#   - blockRegex de /video/a/<id>/ (IDs numéricos ou alfanuméricos, barra final opcional);
 #   - numberRegexes para ler o número real do HTML (a direção dos IDs varia);
 #   - fallback pela ordem de aparição invertida quando o número não estiver visível;
 #   - remoção de duplicados por URL e ordenação por Episode.
@@ -699,7 +699,9 @@ function Obter-Episodios {
         $html = $webRequest.Content
 
         $episodios = @()
-        $blockRegex = '<a[^>]*href="(https://animesdigital\.org/video/a/(\d+)/)"[^>]*>.*?</a>'
+        # IDs de episódio podem ser alfanuméricos (ex.: 139082ds, 1a3c9c4c5v4)
+        # e o último episódio pode vir sem barra final na URL.
+        $blockRegex = '<a[^>]*href="(https://animesdigital\.org/video/a/([A-Za-z0-9]+)/?)"[^>]*>.*?</a>'
         $numberRegexes = @(
             '(?is)episode_list_episodes_num[^>]*>\s*(\d+)\s*<',
             '(?is)<div[^>]*class="[^"]*title_anime[^"]*"[^>]*>[^<]*?(\d+)\s*</div>',
@@ -708,7 +710,8 @@ function Obter-Episodios {
 
         $epBlocks = @([regex]::Matches($html, $blockRegex, [System.Text.RegularExpressions.RegexOptions]::Singleline))
         foreach ($block in $epBlocks) {
-            $url = $block.Groups[1].Value
+            # Normaliza a barra final para manter a mesma URL canônica em todo o fluxo
+            $url = $block.Groups[1].Value.TrimEnd('/') + '/'
             $numeroEpisodio = 0
 
             foreach ($pattern in $numberRegexes) {
@@ -734,7 +737,7 @@ function Obter-Episodios {
             $episodeFallback = 1
             for ($i = $epBlocks.Count - 1; $i -ge 0; $i--) {
                 $episodios += [pscustomobject]@{
-                    Url             = $epBlocks[$i].Groups[1].Value
+                    Url             = $epBlocks[$i].Groups[1].Value.TrimEnd('/') + '/'
                     Episode         = $episodeFallback
                     NumeroTemporada = 1
                 }
