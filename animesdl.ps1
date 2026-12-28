@@ -52,6 +52,20 @@
 #     no AnimesOnlineCC com -Temporada All cria subpastas "Temporada N" para
 #     evitar colisão de nomes. Caminho relativo resolvido a partir do diretório atual.
 #
+# Regra de -OutputFile (Etapa 22):
+#   - Somente em conjunto com -Episodio (N > 0); sem -Episodio, erro fatal:
+#     "O parâmetro -OutputFile só pode ser utilizado em conjunto com -Episodio."
+#   - Aceita apenas o nome do arquivo (sem caminho/separadores); o diretório
+#     continua sendo o padrão (<BaseDir>\<Tema>\Temporada X\) ou o de -DiretorioSaida.
+#   - Extensão informada é preservada; se omitida, '.mp4' é acrescentado
+#     automaticamente com aviso na console (visível mesmo em -LogLevel None).
+#   - Substitui S{Temporada:D2}E{Episodio:D2}.mp4; a pasta -TEMP segue o nome
+#     base informado (<NomeBase>-TEMP), conforme MEMORY.md, e -keepTempDir
+#     continua sendo respeitado.
+#   - Com -Temporada All + -Episodio N no AnimesOnlineCC, se existirem diversas
+#     temporadas na URL, informa que o respectivo episódio N de cada temporada
+#     será baixado com o mesmo nome e pede confirmação Yes/No antes de iniciar.
+#
 # Política de log:
 #   - -LogLevel None  (padrão) : exibe apenas erros fatais e resumo final via Write-Host
 #   - -LogLevel Info           : + mensagens de andamento dos downloads
@@ -69,6 +83,7 @@
 #   .\animesdl.ps1 -Tema "Overgeared" -Temporada 1 -URL "..." -Site AnimesDigital -LogLevel Info -LogFile "animesdl.log"
 #   .\animesdl.ps1 -Tema "fukigen na mononokean" -URL "..." -Temporada 1 -DownloadEngine Aria2c -LogLevel Debug
 #   .\animesdl.ps1 -Tema "Cyberpunk" -URL "https://animesdigital.org/anime/a/cyberpunk-edgerunners-2-2" -Temporada 10 -Episodio 6 -DiretorioSaida ".\Cyberpunk\Player2" -LogLevel Info
+#   .\animesdl.ps1 -Tema "Cyberpunk" -URL "https://animesdigital.org/anime/a/cyberpunk-edgerunners-2-2" -Temporada 1 -Episodio 6 -OutputFile "Aula06"
 
 # ==============================================================================
 # PARÂMETROS
@@ -110,7 +125,10 @@ param(
     [int]$Episodio = 0,         # 0 = todos; N > 0 = apenas aquele episódio/aula (Etapa 21)
 
     [Parameter(Mandatory = $false)]
-    [string]$DiretorioSaida     # Pasta final exata dos arquivos (Etapa 21)
+    [string]$DiretorioSaida,    # Pasta final exata dos arquivos (Etapa 21)
+
+    [Parameter(Mandatory = $false)]
+    [string]$OutputFile         # Nome do arquivo final (Etapa 22; somente com -Episodio)
 )
 
 # ==============================================================================
@@ -255,6 +273,81 @@ function Test-ParametrosLog {
     return $true
 }
 
+# Etapa 22: Valida que -OutputFile depende de -Episodio e normaliza o nome do arquivo
+function Test-ParametrosOutputFile {
+    param(
+        [string]$OutputFile,
+        [int]$Episodio
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($OutputFile) -and $Episodio -le 0) {
+        throw 'O parâmetro -OutputFile só pode ser utilizado em conjunto com -Episodio.'
+    }
+    return $true
+}
+
+function Resolve-OutputFile {
+    param(
+        [string]$OutputFile
+    )
+
+    # Se parâmetro não foi informado ($null) ou string vazia, retorna vazio (sinaliza usar nome padrão)
+    if ($null -eq $OutputFile -or [string]::IsNullOrWhiteSpace($OutputFile)) { return '' }
+
+    $nome = $OutputFile.Trim()
+
+    # Rejeitar separadores que indicariam caminho completo
+    if ($nome -match '[/\\:]') {
+        throw "O parâmetro -OutputFile aceita apenas o nome do arquivo, sem separadores de caminho. Valor: '$OutputFile'"
+    }
+
+    # Caracteres inválidos para nome de arquivo Windows
+    if ($nome -match '[*?"<>|]') {
+        throw "O parâmetro -OutputFile contém caracteres inválidos para nome de arquivo: '$OutputFile'"
+    }
+
+    # Nomes especiais . / .. (após trim, já tratou separadores acima)
+    if ($nome -eq '.' -or $nome -eq '..') {
+        throw "O parâmetro -OutputFile não pode ser '.' ou '..'."
+    }
+
+    # Remove trailing dots/spaces que o Windows rejeita (não fazemos isso se houver extensão)
+    $nome = $nome.TrimEnd('.')
+
+    if ([string]::IsNullOrWhiteSpace($nome)) {
+        throw "O parâmetro -OutputFile resulta em nome vazio."
+    }
+
+    $extensao = [System.IO.Path]::GetExtension($nome)
+    if ([string]::IsNullOrWhiteSpace($extensao)) {
+        $nome += '.mp4'
+        Write-Log -Level Summary -Message "-OutputFile informado sem extensão: '.mp4' adicionado automaticamente. Arquivo final: $nome"
+    }
+
+    return $nome
+}
+
+# Etapa 22: confirmação para -Temporada All + -Episodio + -OutputFile múltiplas temporadas
+function Confirmar-OutputFileMultiTemporada {
+    param(
+        [int]$QuantidadeTemporadas,
+        [int]$Episodio,
+        [string]$OutputFile
+    )
+
+    $mensagem = "Atenção: o AnimesOnlineCC possui $QuantidadeTemporadas temporada(s) na URL. " +
+        "Com -Temporada All e -Episodio $Episodio, o script fará o download do respectivo episódio $Episodio " +
+        "de cada temporada e todos os arquivos terão o mesmo nome: '$OutputFile'."
+    Write-Log -Level Summary -Message $mensagem
+
+    while ($true) {
+        $resposta = (Read-Host 'Deseja continuar mesmo assim? (Yes/No)').Trim()
+        if ($resposta -ieq 'Yes' -or $resposta -ieq 'Y') { return $true }
+        if ($resposta -ieq 'No' -or $resposta -ieq 'N') { return $false }
+        Write-Log -Level Summary -Message "Resposta inválida '$resposta'. Informe Yes ou No."
+    }
+}
+
 # Avisa (sem abortar) quando o motor solicitado ainda não é usado pelo site
 function Test-DownloadEngineCompativel {
     param(
@@ -307,6 +400,9 @@ function Resolve-CaminhosBase {
 try {
     Test-ParametrosLog -LogLevel $LogLevel -LogFile $LogFile | Out-Null
     Initialize-Log -LogLevel $LogLevel -LogFile $LogFile
+
+    Test-ParametrosOutputFile -OutputFile $OutputFile -Episodio $Episodio | Out-Null
+    $OutputFileEfetivo = Resolve-OutputFile -OutputFile $OutputFile
 
     $SiteResolvido = Resolve-Site -Url $URL -Site $Site
     $TemporadaResolvida = Resolve-Temporada -Site $SiteResolvido -Temporada $Temporada
@@ -563,7 +659,9 @@ function Invoke-AnimesOnlineCcDownload {
 
         [int]$Episodio = 0,         # Etapa 21: 0 = todos; N > 0 = apenas a aula N
 
-        [string]$DiretorioSaida = '' # Etapa 21: pasta final exata (ou '' para padrão)
+        [string]$DiretorioSaida = '',  # Etapa 21: pasta final exata (ou '' para padrão)
+
+        [string]$OutputFile = ''     # Etapa 22: nome do arquivo final (ou '' para padrão)
     )
 
     $temporadas = @(Obter-TemporadasEAcoes -UrlPrincipal $UrlPrincipal)
@@ -625,7 +723,12 @@ function Invoke-AnimesOnlineCcDownload {
         Write-Log -Level Info -Message "AnimesOnlineCC: $($temp.Titulo) ($qtdEpisodios aula(s))"
 
         for ($idx = $inicio; $idx -le $fim; $idx++) {
-            $nomeArquivo = Get-NomeArquivoEpisodio -Temporada $numero -Episodio $idx
+            $nomeArquivo = if (-not [string]::IsNullOrWhiteSpace($OutputFile)) {
+                # Etapa 22: usa nome de arquivo customizado quando informado
+                $OutputFile
+            } else {
+                Get-NomeArquivoEpisodio -Temporada $numero -Episodio $idx
+            }
             $caminhoArquivo = Join-Path $temporadaDir $nomeArquivo
             $urlEpisodio = $episodios[$idx - 1]
 
@@ -1043,7 +1146,9 @@ function Invoke-AnimesDigitalDownload {
 
         [int]$Episodio = 0,         # Etapa 21: 0 = todos; N > 0 = apenas o episódio N
 
-        [string]$DiretorioSaida = '' # Etapa 21: pasta final exata (ou '' para padrão)
+        [string]$DiretorioSaida = '', # Etapa 21: pasta final exata (ou '' para padrão)
+
+        [string]$OutputFile = ''     # Etapa 22: nome do arquivo final (ou '' para padrão)
     )
 
     $episodios = @(Obter-Episodios -UrlPrincipal $UrlPrincipal)
@@ -1077,7 +1182,12 @@ function Invoke-AnimesDigitalDownload {
         $numeroEpisodio = [int]$episode.Episode
         if ($numeroEpisodio -lt 1) { $numeroEpisodio = $idx }
 
-        $outputPath = Get-CaminhoEpisodioAnimesDigital -TemporadaDir $destinoDir -Episode $numeroEpisodio
+        $outputPath = if (-not [string]::IsNullOrWhiteSpace($OutputFile)) {
+            # Etapa 22: usa nome de arquivo customizado quando informado
+            Join-Path $destinoDir $OutputFile
+        } else {
+            Get-CaminhoEpisodioAnimesDigital -TemporadaDir $destinoDir -Episode $numeroEpisodio
+        }
         $episodeName = $episode.Url.TrimEnd('/').Split('/')[-1]
 
         Write-Log -Level Info -Message "  Episódio $numeroEpisodio ($idx/$($episodios.Count)): $episodeName"
@@ -1200,6 +1310,25 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($DiretorioSaidaEfetiva)) {
         Write-Log -Level Info -Message "Diretório de saída customizado: $DiretorioSaidaEfetiva"
     }
+    if (-not [string]::IsNullOrWhiteSpace($OutputFileEfetivo)) {
+        Write-Log -Level Info -Message "Nome de arquivo de saída customizado: $OutputFileEfetivo"
+    }
+
+    # Etapa 22: -Temporada All + -Episodio + -OutputFile múltiplas temporadas
+    if ($SiteResolvido -eq 'AnimesOnlineCC' -and -not [string]::IsNullOrWhiteSpace($OutputFileEfetivo) -and $Episodio -gt 0 -and $TemporadaResolvida -ieq 'All') {
+        try {
+            $temporadas = @(Obter-TemporadasEAcoes -UrlPrincipal $URL) | Out-Null
+            if ($temporadas.Count -gt 1) {
+                $continua = Confirmar-OutputFileMultiTemporada -QuantidadeTemporadas $temporadas.Count -Episodio $Episodio -OutputFile $OutputFileEfetivo
+                if (-not $continua) {
+                    Write-Log -Level Summary -Message 'Operação cancelada pelo usuário (conforme resposta No). Nenhum download foi iniciado.'
+                    exit 0
+                }
+            }
+        } catch {
+            Write-Log -Level Warn -Message "Não foi possível verificar a quantidade de temporadas para confirmação: $_"
+        }
+    }
 
     # Estrutura de diretórios: criada pelos módulos SOMENTE após confirmar que a
     # temporada/conteúdo solicitado existe (evita criar pasta do Tema em falhas de validação).
@@ -1209,13 +1338,13 @@ try {
             # keepTempDir não tem efeito (download direto, sem -TEMP)
             $resultado = Invoke-AnimesOnlineCcDownload -UrlPrincipal $URL -TemaDir $TemaDir `
                 -Temporada $TemporadaResolvida -Connections $ConnectionsPerServer -ChunkSize $ChunkSize `
-                -Episodio $Episodio -DiretorioSaida $DiretorioSaidaEfetiva
+                -Episodio $Episodio -DiretorioSaida $DiretorioSaidaEfetiva -OutputFile $OutputFileEfetivo
         }
         'AnimesDigital' {
             # Fluxo HLS/Segments; -keepTempDir padrão mantém <SxxExx>-TEMP
             $resultado = Invoke-AnimesDigitalDownload -UrlPrincipal $URL -TemaDir $TemaDir -TemporadaDir $TemporadaDir `
                 -KeepTempDir $keepTempDirEfetivo -ParallelLimit $parallelLimit `
-                -Episodio $Episodio -DiretorioSaida $DiretorioSaidaEfetiva
+                -Episodio $Episodio -DiretorioSaida $DiretorioSaidaEfetiva -OutputFile $OutputFileEfetivo
         }
         default {
             throw "Site não suportado no dispatch: '$SiteResolvido'."
