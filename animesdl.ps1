@@ -16,11 +16,11 @@
 .PARAMETER Site
     Site alvo: Auto (padrão - auto-detecção), AnimesOnlineCC, ou AnimesDigital.
 .PARAMETER Episode
-    0 (padrão) = baixa todos os episódios; N, N,M,... ou faixa 1..5 = baixa somente os episódios
-    especificados (valores duplicados são deduplicados e ordenados; 0 não pode ser combinado com
-    outros números). Para AnimesOnlineCC, usa índice sequencial por Season. Para AnimesDigital,
-    usa o número real do episódio. Quando alguns números não existem, baixa os existentes e avisa
-    os ausentes; se nenhum existir, não cria pastas.
+    0 (padrão) = baixa todos os episódios; N, N,M,... ou faixa inclusiva A..B (ex.: 1..3, 3..1,
+    "1..3", "1..3,7") = baixa somente os episódios especificados (valores duplicados são deduplicados
+    e ordenados crescentemente; 0 não pode ser combinado com outros números). Para AnimesOnlineCC,
+    usa índice sequencial por Season. Para AnimesDigital, usa o número real do episódio. Quando
+    alguns números não existem, baixa os existentes e avisa os ausentes; se nenhum existir, não cria pastas.
 .PARAMETER OutputDir
     Pasta personalizada para salvamento dos arquivos. Se omitido, usa padrão: <Anime>/Season X/
 .PARAMETER OutputFile
@@ -51,6 +51,10 @@
 .EXAMPLE
     # Download de múltiplos episódios da mesma Season
     .\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 1,2 -LogLevel Debug -ParallelLimit 16
+
+.EXAMPLE
+    # Download de uma faixa inclusiva de episódios (1, 2 e 3)
+    .\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 1..3 -LogLevel Debug
 
 .EXAMPLE
     # Download com pasta de saída personalizada e limite de paralelismo
@@ -105,8 +109,7 @@ param(
     [string]$LogFile,           # Arquivo de log (exige -LogLevel Info ou Debug)
 
     [Parameter(Mandatory = $false)]
-    [ValidateRange(0, 9999)]
-    [int[]]$Episode = @(0),    # 0 = todos; N, N,M,... ou 1..5 = episódios selecionados (Etapas 21 e 23)
+    [object[]]$Episode = @(0), # 0 = todos; N, N,M,... ou faixa A..B (array nativo ou string; Etapas 21, 23 e 24)
 
     [Parameter(Mandatory = $false)]
     [string]$OutputDir,    # Pasta final exata dos arquivos (Etapa 21)
@@ -257,22 +260,81 @@ function Test-ParametrosLog {
     return $true
 }
 
-# Etapa 23: normaliza -Episode (0 = todos; N, N,M,... ou 1..5 = seleção específica).
+# Etapa 24: converte um token numérico de -Episode com verificação de estouro
+function Convert-EpisodeNumero {
+    param(
+        [string]$Texto
+    )
+
+    $numero = 0
+    if (-not [int]::TryParse($Texto, [ref]$numero)) {
+        throw "Número de episódio inválido em -Episode: $Texto. Informe valores entre 0 e 9999."
+    }
+    return $numero
+}
+
+# Etapa 24: expande listas e faixas inclusivas A..B de -Episode.
+# Aceita arrays nativos do PowerShell (-Episode 1..3) e strings (-Episode "1..3",
+# "1..3,7"), inclusive em chamadas via powershell.exe -File.
+function Expand-EpisodeTokens {
+    param(
+        [object[]]$Entrada
+    )
+
+    $resultado = New-Object 'System.Collections.Generic.List[int]'
+    foreach ($item in @($Entrada)) {
+        if ($null -eq $item) {
+            throw "Valor inválido em -Episode: ''. Informe N, N,M,... ou uma faixa A..B (ex.: 1..3)."
+        }
+        if ($item -is [System.Collections.IEnumerable] -and $item -isnot [string]) {
+            foreach ($n in @(Expand-EpisodeTokens -Entrada @($item))) {
+                [void]$resultado.Add([int]$n)
+            }
+            continue
+        }
+
+        $tokens = if ($item -is [string]) {
+            @($item -split ',' | ForEach-Object { $_.Trim() })
+        }
+        else {
+            @([string]$item)
+        }
+
+        foreach ($token in $tokens) {
+            if ($token -match '^(-?\d+)(?:\.\.(-?\d+))?$') {
+                $inicio = Convert-EpisodeNumero -Texto $Matches[1]
+                $fim = if (-not [string]::IsNullOrEmpty($Matches[2])) {
+                    Convert-EpisodeNumero -Texto $Matches[2]
+                }
+                else { $inicio }
+                foreach ($limite in @($inicio, $fim)) {
+                    if ($limite -lt 0 -or $limite -gt 9999) {
+                        throw "Número de episódio inválido em -Episode: $limite. Informe valores entre 0 e 9999."
+                    }
+                }
+                $menor = [Math]::Min($inicio, $fim)
+                $maior = [Math]::Max($inicio, $fim)
+                for ($n = $menor; $n -le $maior; $n++) {
+                    [void]$resultado.Add($n)
+                }
+                continue
+            }
+            throw "Valor inválido em -Episode: '$token'. Informe N, N,M,... ou uma faixa A..B (ex.: 1..3)."
+        }
+    }
+    return $resultado.ToArray()
+}
+
+# Etapas 23 e 24: normaliza -Episode (0 = todos; N, N,M,... ou faixa A..B).
 # Deduplica e ordena crescentemente; 0 não pode ser combinado com números > 0.
 # O retorno deve sempre ser capturado com @(...) para preservar o formato de lista.
 function Resolve-Episodes {
     param(
-        [int[]]$Episode = @(0)
+        [object[]]$Episode = @(0)
     )
 
-    $lista = @($Episode)
+    $lista = @(Expand-EpisodeTokens -Entrada $Episode)
     if ($lista.Count -eq 0) { return 0 }
-
-    foreach ($n in $lista) {
-        if ($n -lt 0 -or $n -gt 9999) {
-            throw "Número de episódio inválido em -Episode: $n. Informe valores entre 0 e 9999."
-        }
-    }
 
     $temTodos = @($lista | Where-Object { $_ -eq 0 }).Count -gt 0
     $temEspecificos = @($lista | Where-Object { $_ -gt 0 }).Count -gt 0
