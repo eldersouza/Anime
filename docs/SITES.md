@@ -1,0 +1,131 @@
+# Sites Suportados
+
+Este documento descreve detalhes técnicos de cada site suportado pelo AnimesDL.
+
+---
+
+## AnimesOnlineCC
+
+**URL:** https://animesonlinecc.to
+
+### Estratégia de Download
+
+- **Tipo:** Direto MP4 via iframe Blogger
+- **Motor:** aria2c (com fallback PowerShell)
+- **Segmentos:** Não aplicável (download direto)
+
+### Como Funciona
+
+1. **Descoberta de Temporadas/Episódios**
+   - Acesa a URL principal
+   - Faz parsing do HTML pelos blocos `<div class="se-c">`
+   - Extrai links de episódios e número da temporada
+
+2. **Extração de Vídeo**
+   - Acessa página do episódio
+   - Encontra iframe do Blogger: `https://*.blogger.com/video.g?token=...`
+   - Usa extrator genérico `Get-BloggerVideoLink` para:
+     - Decodificar token de vídeo
+     - Descobrir itags disponíveis
+     - Selecionar melhor qualidade
+
+3. **Download**
+   - Usa User-Agent do Firefox
+   - aria2c com múltiplas conexões
+   - Fallback para Invoke-WebRequest se aria2c falhar
+
+### Headers Necessários
+
+```
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0
+Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
+```
+
+### Regra de Sazão
+
+- `-Season N`: Baixa apenas temporada N
+- `-Season All`: Baixa todas as temporadas da URL
+- `-Season` com número não existente: Erro com lista de temporadas disponíveis
+
+---
+
+## AnimesDigital
+
+**URL:** https://animesdigital.org
+
+### Estratégia de Download
+
+- **Tipo:** Streaming HLS/DASH via m3u8
+- **Motor:** FFmpeg (concatenação de segmentos)
+- **Engine:** Segments (padrão), possivelmente Aria2c no futuro
+
+### Como Funciona
+
+1. **Descoberta de Episódios**
+   - Acesa a URL principal
+   - Faz parsing dos links `/video/a/<id>/`
+   - Extrai número real do episódio via regex
+
+2. **Extração da Playlist**
+   - Acessa página do episódio
+   - Encontra iframe do JWPlayer
+   - Procura playlists m3u8 em diferentes CDNs
+
+3. **Seleção de Qualidade**
+   - Faz HEAD request em todas as playlists candidatas
+   - Usa `Content-Length`/`Content-Range` como bandwidth
+   - Seleciona maior qualidade disponível
+
+4. **Download de Segmentos**
+   - Lê m3u8 e extrai URLs de segmentos
+   - Baixa em paralelo usando curl.exe
+   - Salva em pasta temporária `<Episode>-TEMP`
+
+5. **Concatenação**
+   - FFmpeg concat-demuxer junta segmentos
+   - Cria arquivo MP4 final
+   - Remove pasta temporária (se `-KeepTempDir $false`)
+
+### CDNs Prioritários
+
+1. `api.anivideo.net/cdn` - Prioridade máxima
+2. `cdn-sv01.maximaimg.online` - CDN preferido
+3. Outras URLs - Última alternativa
+
+### Headers Necessários
+
+```
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0
+Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
+Accept-Language: pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7
+Referer: https://api.anivideo.net/
+```
+
+### Fallback Player 2/Blogger
+
+Quando não há playlist m3u8 disponível:
+
+1. Procura iframes do Blogger/Blogspot
+2. Usa `Get-BloggerVideoLink` para extrair URL direta
+3. Download via aria2c com fallback PowerShell
+
+### Regra de Temporada
+
+- AnimesDigital não diferencia temporadas
+- Qualquer valor de `-Season` é normalizado para `1`
+- Arquivos sempre salvos em `Temporada 1\`
+
+---
+
+## Comparação Rápida
+
+| Característica | AnimesOnlineCC | AnimesDigital |
+|----------------|----------------|---------------|
+| Tipo | Direto MP4 | Streaming HLS/DASH |
+| Motor | aria2c | FFmpeg |
+| Segmentos | Não | Sim |
+| TempDir | Ignorado | Mantido por padrão |
+| Temporadas | Sim | Não |
+| Qualidade | Alta (1080p) | Alta (1080p+) |
+| Velocidade | Rápida | Moderada (concatenação) |
+| Dependências | aria2c | FFmpeg + curl |

@@ -6,7 +6,7 @@
 # durante o carregamento: o dot-source em animesdl.ps1 apenas registra funções.
 #
 # Funções do núcleo (implementadas nas etapas indicadas no TODO.md):
-#   - Etapa 4 : Get-NomeArquivoEpisodio, Test-ArquivoEpisodioValido,
+#   - Etapa 4 : Get-NomeArquivoEpisode, Test-ArquivoEpisodeValido,
 #               Get-CaminhoDiretorioTemporario, Criar-Diretorio,
 #               Criar-EstruturaDeDiretorios, Remove-PastasTemporarias
 #   - Etapa 5 : Initialize-Log, Write-Log
@@ -24,7 +24,7 @@
 # CONTRATO DE VARIÁVEIS COMPARTILHADAS (escopo do script principal)
 # ==============================================================================
 # O script principal (animesdl.ps1) define, antes de chamar as funções:
-#   $Tema, $URL, $Temporada, $Site, $keepTempDir, $parallelLimit,
+#   $Anime, $URL, $Season, $Site, $keepTempDir, $parallelLimit,
 #   $DownloadEngine, $LogLevel, $LogFile,
 #   $FirefoxUserAgent, $CurlExe, $BaseDir, $ConnectionsPerServer, $ChunkSize
 #
@@ -49,11 +49,11 @@
 #
 # Contrato mínimo de cada estratégia:
 #   - Descoberta de episódios: retorna objetos normalizados
-#       [pscustomobject]@{ Url = <string>; Episode = <int>; NumeroTemporada = <int> }
+#       [pscustomobject]@{ Url = <string>; Episode = <int>; NumeroSeason = <int> }
 #   - Extração de vídeo: retorna objeto normalizado
 #       [pscustomobject]@{ Tipo = 'Direct' | 'Hls'; Url = <string> }
-#   - Nome final do arquivo: sempre via Get-NomeArquivoEpisodio
-#       (S{Temporada:D2}E{Episodio:D2}.mp4)
+#   - Nome final do arquivo: sempre via Get-NomeArquivoEpisode
+#       (S{Season:D2}E{Episode:D2}.mp4)
 #   - Download: reutilizar Invoke-Aria2cDownload (Direct) ou Processar-M3u8/Invoke-FfmpegConcat
 #       (HLS/Segments), sem duplicar o núcleo.
 #
@@ -61,23 +61,23 @@
 # FUNÇÕES COMUNS — Etapa 4: utilitários de naming, arquivos e diretórios
 # ==============================================================================
 
-# Nomenclatura única de arquivo de vídeo para todos os sites: S{Temporada:D2}E{Episodio:D2}.mp4
-function Get-NomeArquivoEpisodio {
+# Nomenclatura única de arquivo de vídeo para todos os sites: S{Season:D2}E{Episode:D2}.mp4
+function Get-NomeArquivoEpisode {
     param(
         [Parameter(Mandatory = $true)]
         [ValidateRange(0, 9999)]
-        [int]$Temporada,
+        [int]$Season,
 
         [Parameter(Mandatory = $true)]
         [ValidateRange(0, 9999)]
-        [int]$Episodio
+        [int]$Episode
     )
 
-    return ("S{0:D2}E{1:D2}.mp4" -f $Temporada, $Episodio)
+    return ("S{0:D2}E{1:D2}.mp4" -f $Season, $Episode)
 }
 
 # Considera válido somente arquivo existente e não vazio (Length > 0)
-function Test-ArquivoEpisodioValido {
+function Test-ArquivoEpisodeValido {
     param(
         [Parameter(Mandatory = $true)]
         [string]$CaminhoArquivo
@@ -91,7 +91,7 @@ function Test-ArquivoEpisodioValido {
     return ($null -ne $item -and $item.Length -gt 0)
 }
 
-# Retorna <NomeBaseDoEpisodio>-TEMP ao lado do arquivo final (ex.: S01E01-TEMP)
+# Retorna <NomeBaseDoEpisode>-TEMP ao lado do arquivo final (ex.: S01E01-TEMP)
 function Get-CaminhoDiretorioTemporario {
     param(
         [Parameter(Mandatory = $true)]
@@ -120,19 +120,19 @@ function Criar-Diretorio {
     return $true
 }
 
-# Cria pasta do Tema e, quando informada, a subpasta da Temporada
+# Cria pasta do Anime e, quando informada, a subpasta da Season
 function Criar-EstruturaDeDiretorios {
     param(
         [Parameter(Mandatory = $true)]
-        [string]$TemaDir,
+        [string]$AnimeDir,
 
-        [string]$TemporadaDir
+        [string]$SeasonDir
     )
 
-    [void](Criar-Diretorio -Caminho $TemaDir)
+    [void](Criar-Diretorio -Caminho $AnimeDir)
 
-    if (-not [string]::IsNullOrWhiteSpace($TemporadaDir)) {
-        [void](Criar-Diretorio -Caminho $TemporadaDir)
+    if (-not [string]::IsNullOrWhiteSpace($SeasonDir)) {
+        [void](Criar-Diretorio -Caminho $SeasonDir)
     }
 }
 
@@ -353,7 +353,7 @@ function Test-FFmpegAvailable {
         return $true
     }
     catch {
-        Write-Log -Level Debug -Message "FFmpeg não encontrado no sistema."
+        Write-Log -Level Debug -Message "FFmpeg não encontrado no sisAnime."
         return $false
     }
 }
@@ -611,7 +611,7 @@ function Invoke-Aria2cDownload {
         Write-Log -Level Debug -Message "aria2c: $Url -> $OutputPath (conexões/splits: $conexoesAria2)"
         $process = Start-Process -FilePath $aria2cPath -ArgumentList $arguments -NoNewWindow -Wait -PassThru
 
-        if ($process.ExitCode -eq 0 -and (Test-ArquivoEpisodioValido -CaminhoArquivo $OutputPath)) {
+        if ($process.ExitCode -eq 0 -and (Test-ArquivoEpisodeValido -CaminhoArquivo $OutputPath)) {
             return $true
         }
 
@@ -657,7 +657,7 @@ function Download-Video-PowerShell {
         Write-Log -Level Debug -Message "Download PowerShell: $Url -> $OutputPath"
         Invoke-WebRequest -Uri $Url -Headers $compatibleHeaders -OutFile $OutputPath -UseBasicParsing
 
-        return (Test-ArquivoEpisodioValido -CaminhoArquivo $OutputPath)
+        return (Test-ArquivoEpisodeValido -CaminhoArquivo $OutputPath)
     }
     catch {
         Write-Log -Level Error -Message "Erro no download PowerShell de $Url : $_"
@@ -699,7 +699,7 @@ function Invoke-FfmpegConcat {
 
     try {
         foreach ($caminho in $InputPaths) {
-            if (-not (Test-ArquivoEpisodioValido -CaminhoArquivo $caminho)) {
+            if (-not (Test-ArquivoEpisodeValido -CaminhoArquivo $caminho)) {
                 Write-Log -Level Error -Message "Segmento inválido ou ausente para concatenação: $caminho"
                 return $false
             }
@@ -740,7 +740,7 @@ function Invoke-FfmpegConcat {
                 $outStream.Close()
             }
 
-            if (-not (Test-ArquivoEpisodioValido -CaminhoArquivo $tempConcatTs)) {
+            if (-not (Test-ArquivoEpisodeValido -CaminhoArquivo $tempConcatTs)) {
                 Write-Log -Level Error -Message "Falha ao concatenar os segmentos."
                 return $false
             }
@@ -758,7 +758,7 @@ function Invoke-FfmpegConcat {
         Write-Log -Level Debug -Message "ffmpeg: $($ffmpegArgs -join ' ')"
         $process = Start-Process -FilePath 'ffmpeg' -ArgumentList $ffmpegArgs -NoNewWindow -Wait -PassThru
 
-        if ($process.ExitCode -eq 0 -and (Test-ArquivoEpisodioValido -CaminhoArquivo $OutputPath)) {
+        if ($process.ExitCode -eq 0 -and (Test-ArquivoEpisodeValido -CaminhoArquivo $OutputPath)) {
             return $true
         }
 
@@ -899,7 +899,7 @@ function Download-SegmentosEmParalelo {
 
     $caminhosOrdenados = @()
     foreach ($task in $segmentTasks) {
-        if (Test-ArquivoEpisodioValido -CaminhoArquivo $task.Path) {
+        if (Test-ArquivoEpisodeValido -CaminhoArquivo $task.Path) {
             $caminhosOrdenados += $task.Path
         }
     }
@@ -913,7 +913,7 @@ function Download-SegmentosEmParalelo {
 
 # Processa uma playlist m3u8 genérica: baixa segmentos em paralelo e remuxa para MP4.
 # -PreferirWebClient usa WebClient antes de curl para CDNs que exigem essa ordem.
-# -KeepTempDir $true (padrão) mantém <Episodio>-TEMP; $false remove ao final.
+# -KeepTempDir $true (padrão) mantém <Episode>-TEMP; $false remove ao final.
 function Processar-M3u8 {
     param(
         [Parameter(Mandatory = $true)]
@@ -1053,7 +1053,7 @@ function Processar-M3u8 {
         return $false
     }
     finally {
-        # Por padrão (-KeepTempDir $true) a pasta <Episodio>-TEMP permanece (MEMORY.md).
+        # Por padrão (-KeepTempDir $true) a pasta <Episode>-TEMP permanece (MEMORY.md).
         if (-not $KeepTempDir -and -not [string]::IsNullOrEmpty($tempSegmentsDir) -and (Test-Path -LiteralPath $tempSegmentsDir -PathType Container)) {
             Remove-Item -LiteralPath $tempSegmentsDir -Recurse -Force -ErrorAction SilentlyContinue
         }
@@ -1186,15 +1186,15 @@ function Get-BlogspotVideoTokenUrl {
         $ordem++
         $textoAnterior = ($m.Groups['pre'].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim()
         $epMatch = [regex]::Matches($textoAnterior, '(?i)(?:Ep|Epis[oó]dio)\s*0*(\d+)') | Select-Object -Last 1
-        $numeroEpisodio = if ($null -ne $epMatch -and $epMatch.Success) { [int]$epMatch.Groups[1].Value } else { 0 }
+        $numeroEpisode = if ($null -ne $epMatch -and $epMatch.Success) { [int]$epMatch.Groups[1].Value } else { 0 }
         $itens += [pscustomobject]@{
             Ordem    = $ordem
-            Episodio = $numeroEpisodio
+            Episode = $numeroEpisode
             Url      = (ConvertFrom-HtmlEntities -InputString $m.Groups['src'].Value)
         }
     }
 
-    $porRotulo = @($itens | Where-Object { $_.Episodio -eq $Episode })
+    $porRotulo = @($itens | Where-Object { $_.Episode -eq $Episode })
     if ($porRotulo.Count -gt 0) { return $porRotulo[0].Url }
 
     $porOrdem = @($itens | Where-Object { $_.Ordem -eq $Episode })

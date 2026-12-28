@@ -1,102 +1,79 @@
-﻿# PowerShell Script 5.1 - Download unificado de vídeos de aulas (animesdl.ps1)
-# Sites suportados nesta versão:
-#   - AnimesOnlineCC : https://animesonlinecc.to
-#   - AnimesDigital  : https://animesdigital.org
-#
-# Este script:
-# 1. Resolve automaticamente o site pela URL (ou via -Site) e normaliza -Season
-# 2. Verifica/instala dependências conforme o site (Chocolatey/aria2c, curl.exe, FFmpeg)
-# 3. Cria a estrutura de pastas: <Tema>\Temporada X\S01E01.mp4
-# 4. Descobre temporadas/episódios e extrai o link de vídeo específico de cada site
-# 5. Baixa o arquivo final (direto via aria2c ou por segmentos m3u8 + FFmpeg)
-# 6. Mantém a pasta <Episódio>-TEMP por padrão (somente para fluxos com segmentos)
-#
-# Arquivos do projeto (implementação por etapas, vide TODO.md):
-#   - animesdl.ps1          : script principal (parâmetros, resolução, orquestração e estratégias por site)
-#   - animesdl.common.ps1   : módulo comum dot-sourced (núcleo reutilizável: naming, logging, HTTP,
-#                             dependências, aria2c, ffmpeg, segmentos, diretórios)
-#   - tests/Test-AnimesDL.ps1 : testes unitários isolados (a criar na Etapa 11)
-#
-# Para adicionar novos sites futuramente:
-#   criar animesdl.site.<nome>.ps1 seguindo o contrato documentado em
-#   animesdl.common.ps1 (descoberta normalizada, extração { Tipo, Url } e
-#   reutilização das funções genéricas do núcleo), sem alterar o núcleo.
-#
-# Dependências (condicionais, conforme o site):
-#   - AnimesOnlineCC : Chocolatey + aria2c (com fallback para Invoke-WebRequest)
-#   - AnimesDigital  : curl.exe (System32) + FFmpeg
-#
-# Convenção de nomenclatura (única para todos os sites):
-#   S{Temporada:D2}E{Episodio:D2}.mp4  (ex.: S01E01.mp4)
-#
-# Regra de -Season:
-#   - AnimesOnlineCC : número baixa apenas aquela temporada; "All" baixa todas da URL
-#   - AnimesDigital  : qualquer valor é normalizado para 1 (sempre "Temporada 1")
-#
-# Regra de -KeepTempDir (apenas para sites com download por segmentos):
-#   - Padrão $true : mantém a pasta "<NomeDoEpisódio>-TEMP" ao final
-#   - $false       : remove a pasta "<NomeDoEpisódio>-TEMP" ao final
-#   - No AnimesOnlineCC o parâmetro é ignorado (download direto, sem segmentos)
-#
-# Regra de -Episode (Etapa 21):
-#   - Padrão 0 : baixa todos os episódios/aulas das temporadas selecionadas
-#   - N > 0    : baixa somente o episódio/aula N
-#       * AnimesOnlineCC : índice sequencial 1..N de cada temporada selecionada
-#         (com -Season All, aplica o mesmo número a cada temporada);
-#       * AnimesDigital  : número real do episódio descoberto na página.
-#
-# Regra de -OutputDir (Etapa 21):
-#   - Vazio (padrão) : <BaseDir>\<Tema>\Temporada X\S{Temporada:D2}E{Episodio:D2}.mp4
-#   - Informado      : pasta final exata dos arquivos (mesma semântica de
-#     tests\Test-AnimesDL-Player2.ps1), sem anexar <Tema>\Temporada X;
-#     no AnimesOnlineCC com -Season All cria subpastas "Temporada N" para
-#     evitar colisão de nomes. Caminho relativo resolvido a partir do diretório atual.
-#
-# Regra de -OutputFile (Etapa 22):
-#   - Somente em conjunto com -Episode (N > 0); sem -Episode, erro fatal:
-#     "O parâmetro -OutputFile só pode ser utilizado em conjunto com -Episode."
-#   - Aceita apenas o nome do arquivo (sem caminho/separadores); o diretório
-#     continua sendo o padrão (<BaseDir>\<Tema>\Temporada X\) ou o de -OutputDir.
-#   - Extensão informada é preservada; se omitida, '.mp4' é acrescentado
-#     automaticamente com aviso na console (visível mesmo em -LogLevel None).
-#   - Substitui S{Temporada:D2}E{Episodio:D2}.mp4; a pasta -TEMP segue o nome
-#     base informado (<NomeBase>-TEMP), conforme MEMORY.md, e -KeepTempDir
-#     continua sendo respeitado.
-#   - Com -Season All + -Episode N no AnimesOnlineCC, se existirem diversas
-#     temporadas na URL, informa que o respectivo episódio N de cada temporada
-#     será baixado com o mesmo nome e pede confirmação Yes/No antes de iniciar.
-#
-# Política de log:
-#   - -LogLevel None  (padrão) : exibe apenas erros fatais e resumo final via Write-Host
-#   - -LogLevel Info           : + mensagens de andamento dos downloads
-#   - -LogLevel Debug          : + URLs, headers, qualidades, argumentos, warnings e exceções
-#   - -LogFile "arquivo.log"   : exige -LogLevel Info ou Debug; grava no arquivo e na console
-#
-# Atenção: parâmetros booleanos devem ser passados como $true / $false
-#   (ex.: -KeepTempDir $false; não usar "false" sem o cifrão, pois PowerShell o converte para $true).
-#
-# Exemplos de uso:
-#   .\animesdl.ps1 -Anime "fukigen na mononokean" -URL "https://animesonlinecc.to/anime/fukigen-na-mononokean/" -Season All
-#   .\animesdl.ps1 -Anime "fukigen na mononokean" -URL "https://animesonlinecc.to/anime/fukigen-na-mononokean/" -Season 1
-#   .\animesdl.ps1 -Anime "Overgeared" -Season 1 -URL "https://animesdigital.org/anime/a/tempal-item-no-chikara00457"
-#   .\animesdl.ps1 -Anime "Overgeared" -Season 10 -URL "https://animesdigital.org/anime/a/tempal-item-no-chikara00457" -KeepTempDir $false -ParallelLimit 10
-#   .\animesdl.ps1 -Anime "Overgeared" -Season 1 -URL "..." -Site AnimesDigital -LogLevel Info -LogFile "animesdl.log"
-#   .\animesdl.ps1 -Anime "fukigen na mononokean" -URL "..." -Season 1 -DownloadEngine Aria2c -LogLevel Debug
-#   .\animesdl.ps1 -Anime "Cyberpunk" -URL "https://animesdigital.org/anime/a/cyberpunk-edgerunners-2-2" -Season 10 -Episode 6 -OutputDir ".\Cyberpunk\Player2" -LogLevel Info
-#   .\animesdl.ps1 -Anime "Cyberpunk" -URL "https://animesdigital.org/anime/a/cyberpunk-edgerunners-2-2" -Season 1 -Episode 6 -OutputFile "Aula06"
+﻿<#
+.SYNOPSIS
+    Download unificado de vídeos de episódios de animes para estudo.
+.DESCRIPTION
+    Script PowerShell que baixa vídeos de plataformas AnimesOnlineCC (download direto MP4 via aria2c)
+    e AnimesDigital (streaming HLS/DASH com concatenação de segmentos). Suporta múltiplas Seasons,
+    download paralelo, logs detalhados e fallback automático para Player 2/Blogger.
+.PARAMETER Anime
+    Nome do diretório onde os vídeos serão salvos. Também usado como parte do nome do arquivo.
+.PARAMETER URL
+    URL principal do anime (página da lista de episódios ou Season). O script detecta
+    automaticamente o site, ou use -Site para override manual.
+.PARAMETER Season
+    Número da Season a ser baixada, ou "All" para baixar todas as Seasons.
+    No AnimesDigital, qualquer valor é normalizado para 1 (sempre "Season 1").
+.PARAMETER Site
+    Site alvo: Auto (padrão - auto-detecção), AnimesOnlineCC, ou AnimesDigital.
+.PARAMETER Episode
+    0 (padrão) = baixa todos os episódios; N > 0 = baixa somente o episódio N especificado.
+    Para AnimesOnlineCC, usa índice sequencial. Para AnimesDigital, usa o número real do episódio.
+.PARAMETER OutputDir
+    Pasta personalizada para salvamento dos arquivos. Se omitido, usa padrão: <Anime>/Season X/
+.PARAMETER OutputFile
+    Nome customizado do arquivo final (apenas com -Episode). Substitui padrão S01E01.mp4.
+.PARAMETER KeepTempDir
+    $true (padrão) = mantém pasta temporária <Episode>-TEMP; $false = remove após download.
+    Apenas afeta AnimesDigital (sites com download por segmentos).
+.PARAMETER ParallelLimit
+    Número máximo de downloads/conexões paralelas (padrão: 5).
+.PARAMETER DownloadEngine
+    Motor de download: "Segments" (padrão) ou "Aria2c". Aria2c não aplicável a AnimesDigital.
+.PARAMETER LogLevel
+    Nível de detalhe dos logs: "None" (padrão), "Info", ou "Debug".
+.PARAMETER LogFile
+    Arquivo para salvar logs. Requer -LogLevel Info ou Debug.
+.EXAMPLE
+    # Download de todos os episódios da Season 1
+    .\animesdl.ps1 -Anime "Overgeared" -URL "https://animesonlinecc.to/anime/overgeared" -Season 1
+
+.EXAMPLE
+    # Download de Seasons múltiplas
+    .\animesdl.ps1 -Anime "Solo Leveling" -URL "https://animesdigital.org/solo-leveling" -Season All
+
+.EXAMPLE
+    # Download de episódio específico com logs de debug
+    .\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 5 -LogLevel Debug
+
+.EXAMPLE
+    # Download com pasta de saída personalizada e limite de paralelismo
+    .\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesdigital.org/my-hero-academia" -Season 1 -ParallelLimit 3 -OutputDir "C:\Vídeos\Studies"
+
+.EXAMPLE
+    # Download com nome de arquivo customizado
+    .\animesdl.ps1 -Anime "Cyberpunk" -URL "https://animesdigital.org/cyberpunk" -Season 1 -Episode 6 -OutputFile "episódio06"
+
+.EXAMPLE
+    # Download removendo pasta temporária
+    .\animesdl.ps1 -Anime "Rebirth of the Urban Battalion" -URL "https://animesdigital.org/..." -Season 1 -KeepTempDir $false
+
+.LINK
+    https://github.com/seu-repositorio/animesdl
+#>
+# PowerShell Script 5.1 - Download unificado de vídeos de episódios (animesdl.ps1)
 
 # ==============================================================================
 # PARÂMETROS
 # ==============================================================================
 param(
     [Parameter(Mandatory = $true)]
-    [string]$Anime,          # Nome do diretório do tema, ex.: "Overgeared"
+    [string]$Anime,          # Nome do diretório do Anime, ex.: "Overgeared"
 
     [Parameter(Mandatory = $true)]
-    [string]$URL,           # URL principal do tema/temporada
+    [string]$URL,           # URL principal do Anime/Season
 
     [Parameter(Mandatory = $true)]
-    [string]$Season,     # Número da temporada ou "All" (AnimesOnlineCC)
+    [string]$Season,     # Número da Season ou "All" (AnimesOnlineCC)
 
     [Parameter(Mandatory = $false)]
     [ValidateSet('Auto', 'AnimesOnlineCC', 'AnimesDigital')]
@@ -122,7 +99,7 @@ param(
 
     [Parameter(Mandatory = $false)]
     [ValidateRange(0, 9999)]
-    [int]$Episode = 0,         # 0 = todos; N > 0 = apenas aquele episódio/aula (Etapa 21)
+    [int]$Episode = 0,         # 0 = todos; N > 0 = apenas aquele episódio/episódio (Etapa 21)
 
     [Parameter(Mandatory = $false)]
     [string]$OutputDir,    # Pasta final exata dos arquivos (Etapa 21)
@@ -203,7 +180,7 @@ function Resolve-Site {
     throw "Não foi possível detectar o site automaticamente pela URL '$Url'. Informe -Site (AnimesOnlineCC ou AnimesDigital)."
 }
 
-# Retorna [int] (temporada específica / 1 no AnimesDigital) ou 'All' (todas no AnimesOnlineCC)
+# Retorna [int] (Season específica / 1 no AnimesDigital) ou 'All' (todas no AnimesOnlineCC)
 function Resolve-Season {
     param(
         [Parameter(Mandatory = $true)]
@@ -217,9 +194,9 @@ function Resolve-Season {
     $valor = $Season.Trim()
 
     if ($Site -eq 'AnimesDigital') {
-        # O site não organiza temporadas na página: sempre grava em "Temporada 1"
+        # O site não organiza Seasons na página: sempre grava em "Season 1"
         if ($valor -ne '1') {
-            Write-Log -Level Warn -Message "O AnimesDigital não possui temporadas no site; o valor '$Season' foi convertido para 1 (pasta 'Temporada 1')."
+            Write-Log -Level Warn -Message "O AnimesDigital não possui Temporadas no site; o valor '$Season' foi convertido para 1 (pasta 'Temporada 1')."
         }
         return 1
     }
@@ -231,7 +208,7 @@ function Resolve-Season {
     if ($valor -match '^\d+$') {
         $numero = [int]$valor
         if ($numero -lt 1) {
-            throw "Número de temporada inválido em -Season '$Season'. Informe um inteiro positivo ou 'All'."
+            throw "Número de Season inválido em -Season '$Season'. Informe um inteiro positivo ou 'All'."
         }
         return $numero
     }
@@ -327,17 +304,17 @@ function Resolve-OutputFile {
     return $nome
 }
 
-# Etapa 22: confirmação para -Season All + -Episode + -OutputFile múltiplas temporadas
-function Confirmar-OutputFileMultiTemporada {
+# Etapa 22: confirmação para -Season All + -Episode + -OutputFile múltiplas Seasons
+function Confirmar-OutputFileMultiSeason {
     param(
-        [int]$QuantidadeTemporadas,
+        [int]$QuantidadeSeasons,
         [int]$Episode,
         [string]$OutputFile
     )
 
-    $mensagem = "Atenção: o AnimesOnlineCC possui $QuantidadeTemporadas temporada(s) na URL. " +
+    $mensagem = "Atenção: o AnimesOnlineCC possui $QuantidadeSeasons Season(s) na URL. " +
         "Com -Season All e -Episode $Episode, o script fará o download do respectivo episódio $Episode " +
-        "de cada temporada e todos os arquivos terão o mesmo nome: '$OutputFile'."
+        "de cada Season e todos os arquivos terão o mesmo nome: '$OutputFile'."
     Write-Log -Level Summary -Message $mensagem
 
     while ($true) {
@@ -365,7 +342,7 @@ function Test-DownloadEngineCompativel {
     }
 }
 
-# Retorna caminhos-base. Para AnimesOnlineCC, TemporadaDir é $null até a descoberta das temporadas.
+# Retorna caminhos-base. Para AnimesOnlineCC, SeasonDir é $null até a descoberta das Seasons.
 function Resolve-CaminhosBase {
     param(
         [Parameter(Mandatory = $true)]
@@ -385,12 +362,12 @@ function Resolve-CaminhosBase {
     $SeasonDir = $null
 
     if ($Site -eq 'AnimesDigital') {
-        $SeasonDir = Join-Path $AnimeDir 'Temporada 1'
+        $SeasonDir = Join-Path $AnimeDir 'Season 1'
     }
 
     return [pscustomobject]@{
-        TemaDir      = $AnimeDir
-        TemporadaDir = $SeasonDir
+        AnimeDir      = $AnimeDir
+        SeasonDir = $SeasonDir
     }
 }
 
@@ -412,11 +389,11 @@ try {
 
     $SeasonNumeroParaCaminho = if ($SeasonResolvida -eq 'All') { 1 } else { [int]$SeasonResolvida }
     $CaminhosBase = Resolve-CaminhosBase -BaseDir $BaseDir -Anime $Anime -Site $SiteResolvido -SeasonNumero $SeasonNumeroParaCaminho
-    $AnimeDir = $CaminhosBase.TemaDir
-    $SeasonDir = $CaminhosBase.TemporadaDir
+    $AnimeDir = $CaminhosBase.AnimeDir
+    $SeasonDir = $CaminhosBase.SeasonDir
 
-    # Etapa 21: -OutputDir é a pasta final exata (sem anexar <Tema>\Temporada X),
-    # alinhada a tests\Test-AnimesDL-Player2.ps1 e sem criar pasta do Tema órfã.
+    # Etapa 21: -OutputDir é a pasta final exata (sem anexar <Anime>\Season X),
+    # alinhada a tests\Test-AnimesDL-Player2.ps1 e sem criar pasta do Anime órfã.
     $OutputDirEfetiva = ''
     if (-not [string]::IsNullOrWhiteSpace($OutputDir)) {
         $OutputDirEfetiva = if ([System.IO.Path]::IsPathRooted($OutputDir)) {
@@ -501,13 +478,13 @@ function Get-Headers-AnimesDigital-Cdn {
 }
 
 # ==============================================================================
-# MÓDULO ANIMESONLINECC — Descoberta e filtro de temporadas (Etapa 12)
+# MÓDULO ANIMESONLINECC — Descoberta e filtro de Seasons (Etapa 12)
 # ==============================================================================
-# Descobre temporadas e episódios na página principal, preservando a descoberta
+# Descobre Seasons e episódios na página principal, preservando a descoberta
 # automática do animesonlinecc.ps1 e normalizando o retorno para objetos:
-#   { Numero = [int]; Titulo = [string]; UrlTemporada = [string]; Episodios = [string[]] }
-# Os episódios são mantidos em ordem sequencial (índice 1..N por temporada),
-# usados posteriormente com Get-NomeArquivoEpisodio -Season <Numero> -Episode <indice>.
+#   { Numero = [int]; Titulo = [string]; UrlSeason = [string]; Episodes = [string[]] }
+# Os episódios são mantidos em ordem sequencial (índice 1..N por Season),
+# usados posteriormente com Get-NomeArquivoEpisode -Season <Numero> -Episode <indice>.
 function Obter-SeasonsEAcoes {
     param(
         [Parameter(Mandatory = $true)]
@@ -520,39 +497,39 @@ function Obter-SeasonsEAcoes {
         $webRequest = Invoke-WebRequest -Uri $UrlPrincipal -Headers (Get-Headers-AnimesOnlineCc-Pagina) -UseBasicParsing
         $html = $webRequest.Content
 
-        # Divide o HTML pelos blocos de temporada (<div class="se-c">);
-        # cada parte após o índice 0 corresponde ao conteúdo de uma temporada
+        # Divide o HTML pelos blocos de Season (<div class="se-c">);
+        # cada parte após o índice 0 corresponde ao conteúdo de uma Season
         $partes = $html -split '<div class="se-c">'
         $resultado = @()
 
         for ($i = 1; $i -lt $partes.Count; $i++) {
             $tempHtml = $partes[$i]
 
-            # Número da temporada: <span class="se-t ...">N</span>
+            # Número da Season: <span class="se-t ...">N</span>
             $numMatch = [regex]::Match($tempHtml, '<span class="se-t[^"]*">(\d+)</span>')
-            $numeroTemporada = if ($numMatch.Success) { [int]$numMatch.Groups[1].Value } else { 0 }
+            $numeroSeason = if ($numMatch.Success) { [int]$numMatch.Groups[1].Value } else { 0 }
 
-            # Título da temporada: <span class="title">Temporada N</span>
+            # Título da Season: <span class="title">Season N</span>
             $tituloMatch = [regex]::Match($tempHtml, '<span class="title">([^<]+)</span>')
-            $tituloTemporada = if ($tituloMatch.Success) { $tituloMatch.Groups[1].Value.Trim() } else { "Temporada $numeroTemporada" }
+            $tituloSeason = if ($tituloMatch.Success) { $tituloMatch.Groups[1].Value.Trim() } else { "Season $numeroSeason" }
 
-            # Links de episódio: <a href="URL">Episodio N</a>
-            # (o link da imagem vem antes e não contém "Episodio" no texto)
+            # Links de episódio: <a href="URL">Episode N</a>
+            # (o link da imagem vem antes e não contém "Episode" no texto)
             $Episodes = [regex]::Matches($tempHtml, '<a href="([^"]+)">Episodio[^<]*</a>')
-            $listaEpisodios = @()
+            $listaEpisodes = @()
             foreach ($epMatch in $Episodes) {
-                $listaEpisodios += ConvertFrom-HtmlEntities -InputString $epMatch.Groups[1].Value
+                $listaEpisodes += ConvertFrom-HtmlEntities -InputString $epMatch.Groups[1].Value
             }
 
             $resultado += [pscustomobject]@{
-                Numero       = $numeroTemporada
-                Titulo       = $tituloTemporada
-                UrlTemporada = $UrlPrincipal
-                Episodios    = $listaEpisodios
+                Numero       = $numeroSeason
+                Titulo       = $tituloSeason
+                UrlSeason = $UrlPrincipal
+                Episodes    = $listaEpisodes
             }
         }
 
-        Write-Log -Level Debug -Message "AnimesOnlineCC: $($resultado.Count) temporada(s) descoberta(s)."
+        Write-Log -Level Debug -Message "AnimesOnlineCC: $($resultado.Count) Temporada(s) descoberta(s)."
         return $resultado
     }
     catch {
@@ -562,8 +539,8 @@ function Obter-SeasonsEAcoes {
 }
 
 # Aplica o filtro de -Season sobre a lista normalizada:
-#   'All' → todas; número → apenas a temporada correspondente.
-# Lança erro claro se a temporada solicitada não existir na página.
+#   'All' → todas; número → apenas a Season correspondente.
+# Lança erro claro se a Season solicitada não existir na página.
 function Filtrar-Seasons {
     param(
         [Parameter(Mandatory = $true)]
@@ -574,7 +551,7 @@ function Filtrar-Seasons {
     )
 
     if ([string]$Season -ieq 'All') {
-        Write-Log -Level Debug -Message "AnimesOnlineCC: processando todas as $($Seasons.Count) temporada(s)."
+        Write-Log -Level Debug -Message "AnimesOnlineCC: processando todas as $($Seasons.Count) Temporada(s)."
         return $Seasons
     }
 
@@ -584,10 +561,10 @@ function Filtrar-Seasons {
     if ($filtradas.Count -eq 0) {
         $disponiveis = ($Seasons | ForEach-Object { $_.Numero }) -join ', '
         if ([string]::IsNullOrWhiteSpace($disponiveis)) { $disponiveis = 'nenhuma' }
-        throw "A temporada $numeroDesejado não foi encontrada na página. Temporadas disponíveis: $disponiveis."
+        throw "A Season $numeroDesejado não foi encontrada na página. Seasons disponíveis: $disponiveis."
     }
 
-    Write-Log -Level Debug -Message "AnimesOnlineCC: temporada $numeroDesejado selecionada ($($filtradas[0].Episodios.Count) episódio(s))."
+    Write-Log -Level Debug -Message "AnimesOnlineCC: Temporada $numeroDesejado selecionada ($($filtradas[0].Episodes.Count) episódio(s))."
     return $filtradas
 }
 
@@ -604,7 +581,7 @@ function Get-HighestQualityVideoLink {
     )
 
     try {
-        Write-Log -Level Debug -Message "AnimesOnlineCC: buscando conteúdo da aula: $EpisodePageUrl"
+        Write-Log -Level Debug -Message "AnimesOnlineCC: buscando conteúdo da episódio: $EpisodePageUrl"
 
         $webRequest = Invoke-WebRequest -Uri $EpisodePageUrl -Headers (Get-Headers-AnimesOnlineCc-Pagina) -UseBasicParsing
 
@@ -637,11 +614,11 @@ function Get-HighestQualityVideoLink {
     }
 }
 
-# Fluxo completo do AnimesOnlineCC: descoberta -> filtro de temporada ->
+# Fluxo completo do AnimesOnlineCC: descoberta -> filtro de Season ->
 # pulo de arquivos válidos -> extração da melhor qualidade -> download direto
 # (aria2c com fallback PowerShell). Não cria nem remove pastas -TEMP:
 # -KeepTempDir não tem efeito neste site (vídeo MP4 direto, sem segmentos).
-# Retorna { Total; Sucesso; Pulados; Falhas; Temporadas }.
+# Retorna { Total; Sucesso; Pulados; Falhas; Seasons }.
 function Invoke-AnimesOnlineCcDownload {
     param(
         [Parameter(Mandatory = $true)]
@@ -657,7 +634,7 @@ function Invoke-AnimesOnlineCcDownload {
 
         [int]$ChunkSize = 1048576,
 
-        [int]$Episode = 0,         # Etapa 21: 0 = todos; N > 0 = apenas a aula N
+        [int]$Episode = 0,         # Etapa 21: 0 = todos; N > 0 = apenas a episódio N
 
         [string]$OutputDir = '',  # Etapa 21: pasta final exata (ou '' para padrão)
 
@@ -666,30 +643,30 @@ function Invoke-AnimesOnlineCcDownload {
 
     $Seasons = @(Obter-SeasonsEAcoes -UrlPrincipal $UrlPrincipal)
     if ($Seasons.Count -eq 0) {
-        throw "Nenhuma temporada encontrada na URL informada ($UrlPrincipal). Verifique o link."
+        throw "Nenhuma Season encontrada na URL informada ($UrlPrincipal). Verifique o link."
     }
 
     $selecionadas = @(Filtrar-Seasons -Seasons $Seasons -Season $Season)
     if ($selecionadas.Count -eq 0) {
-        throw "Nenhuma temporada corresponde a '$Season' na URL informada ($UrlPrincipal)."
+        throw "Nenhuma Season corresponde a '$Season' na URL informada ($UrlPrincipal)."
     }
 
     # Etapa 21: valida a existência do episódio solicitado ANTES de criar qualquer pasta
     if ($Episode -gt 0) {
-        $existeEpisodio = @($selecionadas | Where-Object { @($_.Episodios).Count -ge $Episode }).Count -gt 0
-        if (-not $existeEpisodio) {
-            Write-Log -Level Warn -Message "AnimesOnlineCC: aula/episódio $Episode não encontrada nas temporadas selecionadas."
+        $existeEpisode = @($selecionadas | Where-Object { @($_.Episodes).Count -ge $Episode }).Count -gt 0
+        if (-not $existeEpisode) {
+            Write-Log -Level Warn -Message "AnimesOnlineCC: episódio/episódio $Episode não encontrada nas Temporadas selecionadas."
             return [pscustomobject]@{
                 Total      = 1
                 Sucesso    = 0
                 Pulados    = 0
                 Falhas     = 1
-                Temporadas = $selecionadas.Count
+                Seasons = $selecionadas.Count
             }
         }
     }
 
-    # Só cria a pasta do Tema depois de confirmar que a temporada/aula solicitada existe
+    # Só cria a pasta do Anime depois de confirmar que a Season/episódio solicitada existe
     [void](Criar-Diretorio -Caminho $AnimeDir)
 
     $total = 0
@@ -699,8 +676,8 @@ function Invoke-AnimesOnlineCcDownload {
 
     foreach ($temp in $selecionadas) {
         $numero = [int]$temp.Numero
-        # Etapa 21: com -OutputDir e temporada única, grava direto na pasta informada;
-        # com -Season All usa subpastas "Temporada N" para evitar colisão de nomes.
+        # Etapa 21: com -OutputDir e Season única, grava direto na pasta informada;
+        # com -Season All usa subpastas "Season N" para evitar colisão de nomes.
         $SeasonDir = if (-not [string]::IsNullOrWhiteSpace($OutputDir) -and $Season -ne 'All') {
             $OutputDir
         }
@@ -709,42 +686,42 @@ function Invoke-AnimesOnlineCcDownload {
         }
         [void](Criar-Diretorio -Caminho $SeasonDir)
 
-        $Episodes = @($temp.Episodios)
-        $qtdEpisodios = $Episodes.Count
-        if ($Episode -gt $qtdEpisodios) {
-            Write-Log -Level Debug -Message "AnimesOnlineCC: temporada $numero possui menos de $Episode aula(s); ignorando."
+        $Episodes = @($temp.Episodes)
+        $qtdEpisodes = $Episodes.Count
+        if ($Episode -gt $qtdEpisodes) {
+            Write-Log -Level Debug -Message "AnimesOnlineCC: Temporada $numero possui menos de $Episode episódio(s); ignorando."
             continue
         }
 
         $inicio = if ($Episode -gt 0) { $Episode } else { 1 }
-        $fim = if ($Episode -gt 0) { $Episode } else { $qtdEpisodios }
+        $fim = if ($Episode -gt 0) { $Episode } else { $qtdEpisodes }
         $total += ($fim - $inicio + 1)
 
-        Write-Log -Level Info -Message "AnimesOnlineCC: $($temp.Titulo) ($qtdEpisodios aula(s))"
+        Write-Log -Level Info -Message "AnimesOnlineCC: $($temp.Titulo) ($qtdEpisodes episódio(s))"
 
         for ($idx = $inicio; $idx -le $fim; $idx++) {
             $nomeArquivo = if (-not [string]::IsNullOrWhiteSpace($OutputFile)) {
                 # Etapa 22: usa nome de arquivo customizado quando informado
                 $OutputFile
             } else {
-                Get-NomeArquivoEpisodio -Season $numero -Episode $idx
+                Get-NomeArquivoEpisode -Season $numero -Episode $idx
             }
             $caminhoArquivo = Join-Path $SeasonDir $nomeArquivo
-            $urlEpisodio = $Episodes[$idx - 1]
+            $urlEpisode = $Episodes[$idx - 1]
 
-            Write-Log -Level Info -Message "  Aula $idx/$qtdEpisodios - $nomeArquivo"
+            Write-Log -Level Info -Message "  episódio $idx/$qtdEpisodes - $nomeArquivo"
 
-            if (Test-ArquivoEpisodioValido -CaminhoArquivo $caminhoArquivo) {
+            if (Test-ArquivoEpisodeValido -CaminhoArquivo $caminhoArquivo) {
                 Write-Log -Level Info -Message '    Arquivo já existe, pulando...'
                 $pulados++
                 $sucesso++
                 continue
             }
 
-            $video = Get-HighestQualityVideoLink -EpisodePageUrl $urlEpisodio
+            $video = Get-HighestQualityVideoLink -EpisodePageUrl $urlEpisode
             if ($null -eq $video -or [string]::IsNullOrWhiteSpace($video.Url)) {
                 $falha++
-                Write-Log -Level Warn -Message "    Não foi possível obter URL do vídeo para a aula $idx ($($temp.Titulo))."
+                Write-Log -Level Warn -Message "    Não foi possível obter URL do vídeo para a episódio $idx ($($temp.Titulo))."
                 continue
             }
 
@@ -766,7 +743,7 @@ function Invoke-AnimesOnlineCcDownload {
             }
             else {
                 $falha++
-                Write-Log -Level Warn -Message "    Falha ao baixar aula $idx da $($temp.Titulo)."
+                Write-Log -Level Warn -Message "    Falha ao baixar episódio $idx da $($temp.Titulo)."
             }
         }
     }
@@ -776,7 +753,7 @@ function Invoke-AnimesOnlineCcDownload {
         Sucesso    = $sucesso
         Pulados    = $pulados
         Falhas     = $falha
-        Temporadas = $selecionadas.Count
+        Seasons = $selecionadas.Count
     }
 }
 
@@ -788,7 +765,7 @@ function Invoke-AnimesOnlineCcDownload {
 #   - numberRegexes para ler o número real do HTML (a direção dos IDs varia);
 #   - fallback pela ordem de aparição invertida quando o número não estiver visível;
 #   - remoção de duplicados por URL e ordenação por Episode.
-# Retorna objetos normalizados: { Url; Episode = [int]; NumeroTemporada = 1 }.
+# Retorna objetos normalizados: { Url; Episode = [int]; NumeroSeason = 1 }.
 function Obter-Episodes {
     param(
         [Parameter(Mandatory = $true)]
@@ -815,22 +792,22 @@ function Obter-Episodes {
         foreach ($block in $epBlocks) {
             # Normaliza a barra final para manter a mesma URL canônica em todo o fluxo
             $url = $block.Groups[1].Value.TrimEnd('/') + '/'
-            $numeroEpisodio = 0
+            $numeroEpisode = 0
 
             foreach ($pattern in $numberRegexes) {
                 $numberMatch = [regex]::Match($block.Value, $pattern)
                 if ($numberMatch.Success) {
-                    $numeroEpisodio = [int]$numberMatch.Groups[1].Value
+                    $numeroEpisode = [int]$numberMatch.Groups[1].Value
                     break
                 }
             }
 
-            if ($numeroEpisodio -lt 1) { continue }
+            if ($numeroEpisode -lt 1) { continue }
 
             $Episodes += [pscustomobject]@{
                 Url              = $url
-                Episode          = $numeroEpisodio
-                NumeroTemporada  = 1
+                Episode          = $numeroEpisode
+                NumeroSeason  = 1
             }
         }
 
@@ -842,7 +819,7 @@ function Obter-Episodes {
                 $Episodes += [pscustomobject]@{
                     Url             = $epBlocks[$i].Groups[1].Value.TrimEnd('/') + '/'
                     Episode         = $episodeFallback
-                    NumeroTemporada = 1
+                    NumeroSeason = 1
                 }
                 $episodeFallback++
             }
@@ -855,7 +832,7 @@ function Obter-Episodes {
             [pscustomobject]@{
                 Url             = $_.Url
                 Episode         = [int]$_.Episode
-                NumeroTemporada = 1
+                NumeroSeason = 1
             }
         })
 
@@ -873,8 +850,8 @@ function Obter-Episodes {
     }
 }
 
-# Caminho final de um episódio do AnimesDigital: sempre <TemporadaDir>\S01E<Episode>.mp4
-function Get-CaminhoEpisodioAnimesDigital {
+# Caminho final de um episódio do AnimesDigital: sempre <SeasonDir>\S01E<Episode>.mp4
+function Get-CaminhoEpisodeAnimesDigital {
     param(
         [Parameter(Mandatory = $true)]
         [string]$SeasonDir,
@@ -884,7 +861,7 @@ function Get-CaminhoEpisodioAnimesDigital {
         [int]$Episode
     )
 
-    return Join-Path $SeasonDir (Get-NomeArquivoEpisodio -Season 1 -Episode $Episode)
+    return Join-Path $SeasonDir (Get-NomeArquivoEpisode -Season 1 -Episode $Episode)
 }
 
 # ==============================================================================
@@ -1108,7 +1085,7 @@ function Invoke-AnimesDigitalBlogspotFallback {
                 $ok = Download-Video-PowerShell -Url $video.Url -OutputPath $OutputPath -Headers $headersDownload
             }
 
-            if ($ok -and (Test-ArquivoEpisodioValido -CaminhoArquivo $OutputPath)) {
+            if ($ok -and (Test-ArquivoEpisodeValido -CaminhoArquivo $OutputPath)) {
                 $tamanho = [math]::Round(((Get-Item -LiteralPath $OutputPath).Length / 1MB), 2)
                 Write-Log -Level Info -Message "Download concluído: $OutputPath ($tamanho MB)"
                 return $true
@@ -1179,20 +1156,20 @@ function Invoke-AnimesDigitalDownload {
     $idx = 0
     foreach ($episode in $Episodes) {
         $idx++
-        $numeroEpisodio = [int]$episode.Episode
-        if ($numeroEpisodio -lt 1) { $numeroEpisodio = $idx }
+        $numeroEpisode = [int]$episode.Episode
+        if ($numeroEpisode -lt 1) { $numeroEpisode = $idx }
 
         $outputPath = if (-not [string]::IsNullOrWhiteSpace($OutputFile)) {
             # Etapa 22: usa nome de arquivo customizado quando informado
             Join-Path $destinoDir $OutputFile
         } else {
-            Get-CaminhoEpisodioAnimesDigital -SeasonDir $destinoDir -Episode $numeroEpisodio
+            Get-CaminhoEpisodeAnimesDigital -SeasonDir $destinoDir -Episode $numeroEpisode
         }
         $episodeName = $episode.Url.TrimEnd('/').Split('/')[-1]
 
-        Write-Log -Level Info -Message "  Episódio $numeroEpisodio ($idx/$($Episodes.Count)): $episodeName"
+        Write-Log -Level Info -Message "  Episódio $numeroEpisode ($idx/$($Episodes.Count)): $episodeName"
 
-        if (Test-ArquivoEpisodioValido -CaminhoArquivo $outputPath) {
+        if (Test-ArquivoEpisodeValido -CaminhoArquivo $outputPath) {
             Write-Log -Level Info -Message '    Arquivo já existe, pulando...'
             $pulados++
             $sucesso++
@@ -1221,7 +1198,7 @@ function Invoke-AnimesDigitalDownload {
         # Fallback (Etapa 20): Player 2 (Blogspot/Blogger) quando o Player FHD falhar
         if (-not $ok) {
             $ok = Invoke-AnimesDigitalBlogspotFallback -EpisodePageUrl $episode.Url `
-                -OutputPath $outputPath -Episode $numeroEpisodio `
+                -OutputPath $outputPath -Episode $numeroEpisode `
                 -ParallelLimit $ParallelLimit -ChunkSize $ChunkSize
         }
         if ($ok) {
@@ -1230,7 +1207,7 @@ function Invoke-AnimesDigitalDownload {
         }
         else {
             $falha++
-            Write-Log -Level Info -Message "    Falha ao processar episódio $numeroEpisodio."
+            Write-Log -Level Info -Message "    Falha ao processar episódio $numeroEpisode."
         }
     }
 
@@ -1253,12 +1230,12 @@ function Invoke-AnimesDigitalDownload {
 # 1) Crie funções de descoberta/extração (neste arquivo ou em animesdl.site.meusite.ps1
 #    dot-sourced de forma condicional), sem duplicar o núcleo:
 #    - Descoberta: retorna episódios normalizados
-#        [pscustomobject]@{ Url = <string>; Episode = <int>; NumeroTemporada = <int> }
+#        [pscustomobject]@{ Url = <string>; Episode = <int>; NumeroSeason = <int> }
 #    - Extração: retorna [pscustomobject]@{ Tipo = 'Direct' | 'Hls'; Url = <string> }
 #      (campos extras como Itag/Qualidade são opcionais).
 # 2) Reutilize o núcleo comum:
-#    - Nomenclatura: Get-NomeArquivoEpisodio / Get-CaminhoDiretorioTemporario
-#    - Validação/pulo: Test-ArquivoEpisodioValido
+#    - Nomenclatura: Get-NomeArquivoEpisode / Get-CaminhoDiretorioTemporario
+#    - Validação/pulo: Test-ArquivoEpisodeValido
 #    - Direto (MP4): Invoke-Aria2cDownload + Download-Video-PowerShell (fallback)
 #    - HLS/segmentos: Processar-M3u8 / Download-SegmentosEmParalelo / Invoke-FfmpegConcat
 #    - Player Blogspot/Blogger (genérico): Get-BlogspotUrlsFromHtml,
@@ -1271,7 +1248,7 @@ function Invoke-AnimesDigitalDownload {
 #    - host em Resolve-Site (auto-detecção por URL);
 #    - nome em [ValidateSet] de -Site e nos [ValidateSet] das funções Resolve-*;
 #    - case no dispatch da orquestração principal abaixo.
-# 4) Saída: sempre S{Temporada:D2}E{Episodio:D2}.mp4 (Get-NomeArquivoEpisodio).
+# 4) Saída: sempre S{Season:D2}E{Episode:D2}.mp4 (Get-NomeArquivoEpisode).
 # 5) -KeepTempDir: só afeta fluxos com segmentos/HLS; downloads diretos não criam -TEMP.
 # 6) -Episode / -OutputDir (Etapa 21): opcionais, propagados pelo dispatch a
 #    ambos os módulos; módulos novos devem aceitá-los (padrão 0 e '') para reuso.
@@ -1296,7 +1273,7 @@ function Write-ResumoFinal {
     Write-Log -Level Summary -Message '  Download concluído!'
     Write-Log -Level Summary -Message '========================================'
     Write-Log -Level Summary -Message "Site: $Site"
-    Write-Log -Level Summary -Message "Tema: $Anime"
+    Write-Log -Level Summary -Message "Anime: $Anime"
     Write-Log -Level Summary -Message "Diretório: $AnimeDir"
     Write-Log -Level Summary -Message "Total de episódios: $total"
     Write-Log -Level Summary -Message "Com sucesso (inclui pulados): $sucesso"
@@ -1305,8 +1282,8 @@ function Write-ResumoFinal {
 }
 
 try {
-    Write-Log -Level Info -Message "Site: $SiteResolvido | Tema: $Anime | URL: $URL"
-    Write-Log -Level Info -Message "Temporada: $SeasonResolvida | Episodio: $Episode (0=todos) | KeepTempDir efetivo: $KeepTempDirEfetivo | ParallelLimit: $ParallelLimit | DownloadEngine: $DownloadEngine"
+    Write-Log -Level Info -Message "Site: $SiteResolvido | Anime: $Anime | URL: $URL"
+    Write-Log -Level Info -Message "Temporada: $SeasonResolvida | Episódio: $Episode (0=todos) | KeepTempDir efetivo: $KeepTempDirEfetivo | ParallelLimit: $ParallelLimit | DownloadEngine: $DownloadEngine"
     if (-not [string]::IsNullOrWhiteSpace($OutputDirEfetiva)) {
         Write-Log -Level Info -Message "Diretório de saída customizado: $OutputDirEfetiva"
     }
@@ -1314,24 +1291,24 @@ try {
         Write-Log -Level Info -Message "Nome de arquivo de saída customizado: $OutputFileEfetivo"
     }
 
-    # Etapa 22: -Season All + -Episode + -OutputFile múltiplas temporadas
+    # Etapa 22: -Season All + -Episode + -OutputFile múltiplas Seasons
     if ($SiteResolvido -eq 'AnimesOnlineCC' -and -not [string]::IsNullOrWhiteSpace($OutputFileEfetivo) -and $Episode -gt 0 -and $SeasonResolvida -ieq 'All') {
         try {
             $Seasons = @(Obter-SeasonsEAcoes -UrlPrincipal $URL) | Out-Null
             if ($Seasons.Count -gt 1) {
-                $continua = Confirmar-OutputFileMultiTemporada -QuantidadeTemporadas $Seasons.Count -Episode $Episode -OutputFile $OutputFileEfetivo
+                $continua = Confirmar-OutputFileMultiSeason -QuantidadeSeasons $Seasons.Count -Episode $Episode -OutputFile $OutputFileEfetivo
                 if (-not $continua) {
                     Write-Log -Level Summary -Message 'Operação cancelada pelo usuário (conforme resposta No). Nenhum download foi iniciado.'
                     exit 0
                 }
             }
         } catch {
-            Write-Log -Level Warn -Message "Não foi possível verificar a quantidade de temporadas para confirmação: $_"
+            Write-Log -Level Warn -Message "Não foi possível verificar a quantidade de Temporadas para confirmação: $_"
         }
     }
 
     # Estrutura de diretórios: criada pelos módulos SOMENTE após confirmar que a
-    # temporada/conteúdo solicitado existe (evita criar pasta do Tema em falhas de validação).
+    # Season/conteúdo solicitado existe (evita criar pasta do Anime em falhas de validação).
     $resultado = $null
     switch ($SiteResolvido) {
         'AnimesOnlineCC' {

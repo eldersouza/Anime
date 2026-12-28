@@ -1,0 +1,157 @@
+# Guia Rápido - AnimesDL
+
+## 1. Preparação
+
+### Verifique as dependências (opcional)
+
+```powershell
+# PowerShell - Verificar o que já está instalado
+where.exe aria2c
+ffmpeg -version
+$env:SystemRoot\System32\curl.exe --version
+```
+
+### Instale o Chocolatey (opcional, mas recomendado)
+
+```powershell
+# Executar como Administrador
+Set-ExecutionPolicy Bypass -Scope Process -Force
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
+iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+```
+
+---
+
+## 2. Download Básico
+
+### AnimesOnlineCC (Download Direto MP4)
+
+```powershell
+# Abra o PowerShell na pasta do projeto
+cd "C:\Users\elder.souza\Documents\Projetos\Anime"
+
+# Download de Overgeared - Temporada 1
+.\animesdl.ps1 -Anime "Overgeared" -URL "https://animesonlinecc.to/anime/overgeared" -Season 1
+```
+
+**Resultado:**
+```
+Overgeared\
+└── Temporada 1\
+    ├── S01E01.mp4
+    ├── S01E02.mp4
+    └── ...
+```
+
+### AnimesDigital (Streaming HLS/DASH)
+
+```powershell
+# Download de Solo Leveling - Temporada 1
+.\animesdl.ps1 -Anime "Solo Leveling" -URL "https://animesdigital.org/solo-leveling" -Season 1
+```
+
+---
+
+## 3. Downloads Parciais
+
+### Baixar episódios específicos
+
+```powershell
+# AnimesOnlineCC - Episódios 1 a 5
+.\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 1,2,3,4,5
+
+# AnimesDigital - Episódio 10 apenas
+.\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesdigital.org/my-hero-academia" -Season 1 -Episode 10
+```
+
+### Baixar todas as temporadas
+
+```powershell
+# AnimesOnlineCC
+.\animesdl.ps1 -Anime "Attack on Titan" -URL "https://animesonlinecc.to/attack-on-titan" -Season All
+```
+
+---
+
+## 4. Configurações Avançadas
+
+### Limite de downloads paralelos
+
+```powershell
+# Máximo de 3 downloads simultâneos
+.\animesdl.ps1 -Anime "Demon Slayer" -URL "https://animesdigital.org/demon-slayer" -Season 1 -ParallelLimit 3
+```
+
+### Logs de debug
+
+```powershell
+# Gerar log em arquivo
+.\animesdl.ps1 -Anime "Jujutsu Kaisen" -URL "..." -Season 1 -LogLevel Debug -LogFile "debug.log"
+```
+
+### Pasta de saída personalizada
+
+```powershell
+# Salvar em pasta diferente
+.\animesdl.ps1 -Anime "Chainsaw Man" -URL "..." -Season 1 -OutputDir "C:\Meus Downloads\Vídeos"
+```
+
+### Remover pasta temporária
+
+```powershell
+# Remove a pasta -TEMP após o download
+.\animesdl.ps1 -Anime "Spy x Family" -URL "..." -Season 1 -KeepTempDir $false
+```
+
+### Nome de arquivo customizado
+
+```powershell
+# Episódio 6 com nome personalizado
+.\animesdl.ps1 -Anime "Chainsaw Man" -URL "https://animesdigital.org/..." -Season 1 -Episode 6 -OutputFile "Aula06"
+```
+
+---
+
+## 5. Comandos Úteis
+
+| Comando | Descrição |
+|---------|-----------|
+| `Get-Help .\animesdl.ps1 -Full` | Ver ajuda completa do script |
+| `ls .\Overgeared\Temporada 1\` | Listar arquivos baixados |
+| `Get-Content .\download.log` | Verificar logs |
+
+---
+
+## 6. Problemas Comuns
+
+### "aria2c não encontrado"
+
+```powershell
+# Instalar via Chocolatey
+choco install aria2
+```
+
+### "FFmpeg não encontrado"
+
+```powershell
+# Instalar via Chocolatey
+choco install ffmpeg
+```
+
+### "Nenhuma temporada encontrada"
+
+- Verifique se a URL está correta
+- Tente com `-Site AnimesOnlineCC` ou `-Site AnimesDigital` manualmente
+
+### Download muito lento
+
+- Reduza `-ParallelLimit` para conexões mais lentas
+- Verifique sua conexão de internet
+
+---
+
+## 7. Próximos Passos
+
+- Consulte `README.md` para documentação completa
+- Veja `docs/SITES.md` para detalhes técnicos de cada site
+- Consulte `docs/DEPENDENCIES.md` para instalação de dependências
