@@ -21,13 +21,19 @@ tests/                → Testes unitários
 │                                                                     │
 │  ┌─────────────────┐  ┌─────────────────┐  ┌────────────────────┐ │
 │  │ Resolve-Site    │  │ Resolve-Season  │  │ Resolve-OutputFile │ │
-│  │ Detecta site    │  │ Normaliza temporada │                │ │
+│  │ Detecta site    │  │ Normaliza temporada │  Nome final     │ │
 │  └─────────────────┘  └─────────────────┘  └────────────────────┘ │
 │           │                       │                    │         │
-│           ▼                       ▼                    ▼         │
+│  ┌────────▼────────┐  ┌──────────▼──────┐  ┌──────────▼─────────┐ │
+│  │ Resolve-Episodes│  │ Format-Episodes │  │ Validações         │ │
+│  │ Expand-Episode- │  │ (logs/avisos)   │  │ • OutputFile       │ │
+│  │ Tokens (A..B)   │  │                 │  │ • MultiSeason      │ │
+│  └─────────────────┘  └─────────────────┘  └────────────────────┘ │
+│           │                                                    │    │
+│           ▼                                                    ▼    │
 │  ┌─────────────────┐  ┌─────────────────┐  ┌────────────────────┐ │
-│  │ Resolve-Dependencias │              │  │ Validações         │ │
-│  │ (Chocolatey,    │  │                 │  │                    │ │
+│  │ Resolve-Dependencias │              │  │ Resolve-Caminhos   │ │
+│  │ (Chocolatey,    │  │                 │  │ Base / OutputDir   │ │
 │  │  aria2c, FFmpeg)│  │                 │  │                    │ │
 │  └─────────────────┘  └─────────────────┘  └────────────────────┘ │
 │           │                                                    │    │
@@ -71,6 +77,8 @@ tests/                → Testes unitários
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
+`Validações`: `-OutputFile` (somente com um episódio) e confirmação `Yes/No` para `-Season All` + `-Episode` + `-OutputFile` quando há mais de uma Season.
+
 ## Fluxo de Dados
 
 ### AnimesOnlineCC (Direct Download MP4)
@@ -82,11 +90,15 @@ Obter-SeasonsEAcoes → Descoberta temporadas/episódios
         ↓
 Filtrar-Seasons → Filtra por -Season
         ↓
+Resolve-Episodes (`0` = todos; `N`, `N,M,...`, `A..B`) → valida existência antes de criar pastas
+        ↓
+[Se -Season All + -Episode + -OutputFile e >1 Season] → Confirmar-OutputFileMultiSeason (Yes/No)
+        ↓
 Get-HighestQualityVideoLink → iframe Blogger → Token → URL MP4
         ↓
 Invoke-Aria2cDownload / Download-Video-PowerShell → Arquivo MP4
         ↓
-Nome: S{Temporada:D2}E{Episodio:D2}.mp4
+Nome: S{Season:D2}E{Episode:D2}.mp4 (ou -OutputFile, com um único episódio)
 ```
 
 ### AnimesDigital (Streaming HLS/DASH)
@@ -96,14 +108,16 @@ URL → Resolve-Site → AnimesDigital
         ↓
 Obter-Episodes → Descoberta episódios na página
         ↓
+Resolve-Episodes (`0` = todos; `N`, `N,M,...`, `A..B`) → filtra pelo número real ANTES de criar pastas
+        ↓
 Obter-VideoM3u8 → iframe JWPlayer → Playlist URL
         ↓
 Select-MelhorM3u8 → HEAD request → seleciona melhor qualidade
         ↓
 Processar-M3u8 → Download segmentos (curl) → concatenação (FFmpeg)
         ↓
-Nome: S{Temporada:D2}E{Episodio:D2}.mp4
-[TempDir: <Episode>-TEMP mantido por padrão]
+Nome: S{Season:D2}E{Episode:D2}.mp4 (ou -OutputFile, com um único episódio)
+[TempDir: <Episode>-TEMP mantido por padrão, conforme -KeepTempDir]
 ```
 
 ## Estratégias de Download
@@ -137,10 +151,12 @@ Quando o Player FHD falha:
 
 | Componente | Formato | Exemplo |
 |------------|---------|---------|
-| Arquivo | `S{Temporada:D2}E{Episodio:D2}.mp4` | `S01E01.mp4` |
+| Arquivo | `S{Season:D2}E{Episode:D2}.mp4` (ou `-OutputFile`) | `S01E01.mp4` |
 | Pasta Anime | `<Anime>` | `Overgeared` |
-| Pasta Temporada | `Temporada X` | `Temporada 1` |
+| Pasta Temporada | `Temporada X` (AnimesOnlineCC) / `Season 1` (AnimesDigital) | `Temporada 1` / `Season 1` |
 | Pasta Temp | `<NomeBase>-TEMP` | `S01E01-TEMP` |
+
+`-OutputDir` substitui essas pastas pela pasta final exata informada. `-Episode` aceita `0` (todos), lista (`1,2,5`) ou faixa inclusiva (`1..3`, `"1..3"`, `"1..3,7"`), sempre deduplicada e ordenada; episódios ausentes geram aviso e contam como falha, sem criar pastas órfãs se nenhum existir.
 
 ## Políticas
 
@@ -148,7 +164,7 @@ Quando o Player FHD falha:
 
 | Nível | Console | Arquivo | Uso |
 |-------|---------|---------|-----|
-| None | Erros + resumo | - | Execução normal |
+| None | Fatal + resumo | - | Execução normal |
 | Info | Progresso | ✓ | Debug geral |
 | Debug | Detalhado | ✓ | Desenvolvimento |
 

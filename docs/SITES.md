@@ -41,11 +41,14 @@ User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 F
 Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
 ```
 
-### Regra de Sazão
+### Regra de Season e episódios
 
 - `-Season N`: Baixa apenas temporada N
 - `-Season All`: Baixa todas as temporadas da URL
 - `-Season` com número não existente: Erro com lista de temporadas disponíveis
+- `-Episode`: `0` (padrão) baixa todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (`1..3`, `"1..3"`) usa **índice sequencial por Season**. Duplicados são removidos e ordenados; `0` não pode ser misturado com números. Episódios inexistentes geram aviso e são contabilizados como falha; se nenhum dos solicitados existir, nenhuma pasta é criada
+- Com `-Season All` + `-Episode N` + `-OutputFile` e mais de uma Season, pede confirmação `Yes/No` antes do download (todos os arquivos terão o mesmo nome)
+- Pasta padrão: `<Anime>\Temporada X\S{Season:D2}E{Episode:D2}.mp4` (com `-OutputDir`, salva direto na pasta informada)
 
 ---
 
@@ -109,11 +112,13 @@ Quando não há playlist m3u8 disponível:
 2. Usa `Get-BloggerVideoLink` para extrair URL direta
 3. Download via aria2c com fallback PowerShell
 
-### Regra de Temporada
+### Regra de Temporada e episódios
 
 - AnimesDigital não diferencia temporadas
 - Qualquer valor de `-Season` é normalizado para `1`
-- Arquivos sempre salvos em `Temporada 1\`
+- Arquivos salvos em `<Anime>\Season 1\S01E{Episode:D2}.mp4` (ou na pasta exata de `-OutputDir`)
+- `-Episode`: `0` (padrão) baixa todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (`1..3`, `"1..3"`) filtra pelo **número real do episódio** antes de criar pastas. Duplicados são removidos e ordenados; ausentes geram aviso e são contabilizados como falha; se nenhum existir, nenhuma pasta é criada
+- A pasta `<Episode>-TEMP` segue `MEMORY.md` e `-KeepTempDir` (padrão `$true`: mantém)
 
 ---
 

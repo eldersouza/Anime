@@ -54,15 +54,20 @@ Overgeared\
 
 ## 3. Downloads Parciais
 
-### Baixar episódios específicos
+### Baixar episódios específicos (lista ou faixa)
 
 ```powershell
-# AnimesOnlineCC - Episódios 1 a 5
+# AnimesOnlineCC - Lista de episódios
 .\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 1,2,3,4,5
+
+# AnimesOnlineCC - Faixa inclusiva (1, 2 e 3; também aceita "1..3" ou 3..1)
+.\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 1..3
 
 # AnimesDigital - Episódio 10 apenas
 .\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesdigital.org/my-hero-academia" -Season 1 -Episode 10
 ```
+
+`-Episode` aceita `0` (padrão = todos), números isolados, listas (`1,2,5`) e faixas inclusivas (`1..3`, `"1..3"`, `"1..3,7"`). Duplicados são removidos e a ordem é crescente; `0` não pode ser misturado com outros números.
 
 ### Baixar todas as temporadas
 
@@ -106,9 +111,11 @@ Overgeared\
 ### Nome de arquivo customizado
 
 ```powershell
-# Episódio 6 com nome personalizado
-.\animesdl.ps1 -Anime "Chainsaw Man" -URL "https://animesdigital.org/..." -Season 1 -Episode 6 -OutputFile "Aula06"
+# Episódio 6 com nome personalizado (somente com um único episódio em -Episode)
+.\animesdl.ps1 -Anime "Chainsaw Man" -URL "https://animesdigital.org/..." -Season 1 -Episode 6 -OutputFile "Episódio06"
 ```
+
+> `-OutputFile` aceita apenas o nome do arquivo (sem caminho), exige exatamente um episódio em `-Episode` e adiciona `.mp4` automaticamente quando a extensão é omitida. Com `-Season All` e mais de uma Season no AnimesOnlineCC, o script pede confirmação `Yes/No` antes de baixar (todos os arquivos receberão o mesmo nome).
 
 ---
 
@@ -152,6 +159,6 @@ choco install ffmpeg
 
 ## 7. Próximos Passos
 
-- Consulte `README.md` para documentação completa
+- Consulte `Readme.md` para documentação completa
 - Veja `docs/SITES.md` para detalhes técnicos de cada site
 - Consulte `docs/DEPENDENCIES.md` para instalação de dependências

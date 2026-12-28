@@ -1,6 +1,6 @@
 # AnimesDL - Download de Vídeos de Animes para Estudo
 
-Script PowerShell para download de vídeos de aulas de animes de plataformas como **AnimesOnlineCC** e **AnimesDigital**.
+Script PowerShell para download de vídeos de episódios de animes de plataformas como **AnimesOnlineCC** e **AnimesDigital**.
 
 ## Requisitos
 
@@ -35,15 +35,16 @@ cd animesdl
 |-----------|------|--------|-----------|
 | `-Anime` | string | obrigatório | Nome da pasta do anime |
 | `-URL` | string | obrigatório | URL do anime (auto-detecta o site) |
-| `-Season` | int/string | obrigatório | Número da temporada ou "All" |
+| `-Season` | string | obrigatório | Número da temporada ou "All" (AnimesDigital normaliza para `1`) |
+| `-Site` | enum | "Auto" | `Auto` (auto-detecção pela URL), `AnimesOnlineCC` ou `AnimesDigital` |
 | `-Episode` | object[] | 0 | `0` = todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (ex.: `1..3`, `3..1`, `"1..3"`, `"1..3,7"`) = episódios específicos (duplicados removidos e ordenados) |
-| `-OutputDir` | string | - | Pasta personalizada para saída |
-| `-OutputFile` | string | - | Nome customizado do arquivo (somente com um único número em `-Episode`) |
-| `-KeepTempDir` | bool | $true | Manter pasta temporária (-TEMP) |
+| `-OutputDir` | string | - | Pasta final exata para saída (sem anexar `<Anime>\Temporada X`) |
+| `-OutputFile` | string | - | Nome customizado do arquivo (somente nome, sem caminho; exige um único episódio em `-Episode`; `.mp4` adicionado se omitido) |
+| `-KeepTempDir` | bool | $true | Manter pasta temporária (`<Episódio>-TEMP`); ignorado no AnimesOnlineCC (download direto, sem `-TEMP`) |
 | `-ParallelLimit` | int | 5 | Downloads paralelos máximos |
 | `-DownloadEngine` | enum | "Segments" | "Segments" ou "Aria2c" |
 | `-LogLevel` | enum | "None" | "None", "Info", "Debug" |
-| `-LogFile` | string | - | Arquivo para salvar logs |
+| `-LogFile` | string | - | Arquivo para salvar logs (exige `-LogLevel Info` ou `Debug`) |
 
 ## Exemplos de Uso
 
@@ -84,6 +85,8 @@ cd animesdl
 
 ## Estrutura de Pastas Gerada
 
+AnimesOnlineCC (padrão, sem `-OutputDir`):
+
 ```
 <Anime>\
 └── Temporada 1\
@@ -91,6 +94,9 @@ cd animesdl
     ├── S01E02.mp4
     └── S01E03.mp4
 ```
+
+AnimesDigital (padrão, sem `-OutputDir`): `<Anime>\Season 1\S01E01.mp4`.
+Com `-OutputDir`, os arquivos são salvos diretamente na pasta informada.
 
 ## Funcionalidades
 
@@ -123,9 +129,11 @@ Níveis de log disponíveis:
 ## Testes
 
 ```powershell
-# Executar testes unitários
+# Executar testes unitários (offline, sem acesso a sites)
 .\tests\Test-AnimesDL.ps1
 ```
+
+> ⚠️ Conforme `MEMORY.md`, antes de executar **qualquer** teste é obrigatório informar o comando e parâmetros completos, pedir permissão e informar a URL quando o teste envolver acesso real a sites.
 
 ## Documentação Adicional
 
