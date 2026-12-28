@@ -36,8 +36,9 @@ cd animesdl
 | `-Anime` | string | obrigatório | Nome da pasta do anime |
 | `-URL` | string | obrigatório | URL do anime (auto-detecta o site) |
 | `-Season` | int/string | obrigatório | Número da temporada ou "All" |
-| `-Episode` | int | 0 | 0 = todos, N = episódio específico |
+| `-Episode` | int[] | 0 | `0` = todos; `N`, `N,M,...` ou `1..5` = episódios específicos (duplicados removidos e ordenados) |
 | `-OutputDir` | string | - | Pasta personalizada para saída |
+| `-OutputFile` | string | - | Nome customizado do arquivo (somente com um único número em `-Episode`) |
 | `-KeepTempDir` | bool | $true | Manter pasta temporária (-TEMP) |
 | `-ParallelLimit` | int | 5 | Downloads paralelos máximos |
 | `-DownloadEngine` | enum | "Segments" | "Segments" ou "Aria2c" |
@@ -52,8 +53,9 @@ cd animesdl
 # Baixar todos os episódios de uma temporada
 .\animesdl.ps1 -Anime "Overgeared" -URL "https://animesonlinecc.to/anime/overgeared" -Season 1
 
-# Baixar episódios específicos
+# Baixar episódios específicos (lista ou faixa)
 .\animesdl.ps1 -Anime "Overgeared" -URL "https://animesonlinecc.to/anime/overgeared" -Season 1 -Episode 1,2,3,4,5
+.\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 1,2 -LogLevel Debug -ParallelLimit 16
 
 # Baixar com limite de paralelismo e logs de debug
 .\animesdl.ps1 -Anime "Solo Leveling" -URL "https://animesonlinecc.to/solo-leveling" -Season 1 -ParallelLimit 3 -LogLevel Debug

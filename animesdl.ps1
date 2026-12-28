@@ -16,12 +16,15 @@
 .PARAMETER Site
     Site alvo: Auto (padrão - auto-detecção), AnimesOnlineCC, ou AnimesDigital.
 .PARAMETER Episode
-    0 (padrão) = baixa todos os episódios; N > 0 = baixa somente o episódio N especificado.
-    Para AnimesOnlineCC, usa índice sequencial. Para AnimesDigital, usa o número real do episódio.
+    0 (padrão) = baixa todos os episódios; N, N,M,... ou faixa 1..5 = baixa somente os episódios
+    especificados (valores duplicados são deduplicados e ordenados; 0 não pode ser combinado com
+    outros números). Para AnimesOnlineCC, usa índice sequencial por Season. Para AnimesDigital,
+    usa o número real do episódio. Quando alguns números não existem, baixa os existentes e avisa
+    os ausentes; se nenhum existir, não cria pastas.
 .PARAMETER OutputDir
     Pasta personalizada para salvamento dos arquivos. Se omitido, usa padrão: <Anime>/Season X/
 .PARAMETER OutputFile
-    Nome customizado do arquivo final (apenas com -Episode). Substitui padrão S01E01.mp4.
+    Nome customizado do arquivo final (apenas com um único número em -Episode). Substitui padrão S01E01.mp4.
 .PARAMETER KeepTempDir
     $true (padrão) = mantém pasta temporária <Episode>-TEMP; $false = remove após download.
     Apenas afeta AnimesDigital (sites com download por segmentos).
@@ -44,6 +47,10 @@
 .EXAMPLE
     # Download de episódio específico com logs de debug
     .\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 5 -LogLevel Debug
+
+.EXAMPLE
+    # Download de múltiplos episódios da mesma Season
+    .\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 1,2 -LogLevel Debug -ParallelLimit 16
 
 .EXAMPLE
     # Download com pasta de saída personalizada e limite de paralelismo
@@ -99,7 +106,7 @@ param(
 
     [Parameter(Mandatory = $false)]
     [ValidateRange(0, 9999)]
-    [int]$Episode = 0,         # 0 = todos; N > 0 = apenas aquele episódio/episódio (Etapa 21)
+    [int[]]$Episode = @(0),    # 0 = todos; N, N,M,... ou 1..5 = episódios selecionados (Etapas 21 e 23)
 
     [Parameter(Mandatory = $false)]
     [string]$OutputDir,    # Pasta final exata dos arquivos (Etapa 21)
@@ -250,15 +257,61 @@ function Test-ParametrosLog {
     return $true
 }
 
-# Etapa 22: Valida que -OutputFile depende de -Episode e normaliza o nome do arquivo
+# Etapa 23: normaliza -Episode (0 = todos; N, N,M,... ou 1..5 = seleção específica).
+# Deduplica e ordena crescentemente; 0 não pode ser combinado com números > 0.
+# O retorno deve sempre ser capturado com @(...) para preservar o formato de lista.
+function Resolve-Episodes {
+    param(
+        [int[]]$Episode = @(0)
+    )
+
+    $lista = @($Episode)
+    if ($lista.Count -eq 0) { return 0 }
+
+    foreach ($n in $lista) {
+        if ($n -lt 0 -or $n -gt 9999) {
+            throw "Número de episódio inválido em -Episode: $n. Informe valores entre 0 e 9999."
+        }
+    }
+
+    $temTodos = @($lista | Where-Object { $_ -eq 0 }).Count -gt 0
+    $temEspecificos = @($lista | Where-Object { $_ -gt 0 }).Count -gt 0
+    if ($temTodos -and $temEspecificos) {
+        throw 'O valor 0 em -Episode significa "todos os episódios" e não pode ser combinado com números específicos.'
+    }
+    if ($temTodos) { return 0 }
+
+    return @($lista | Sort-Object -Unique)
+}
+
+# Etapa 23: formata a lista de episódios para logs e mensagens ao usuário
+function Format-Episodes {
+    param(
+        [int[]]$Episode = @(0)
+    )
+
+    $lista = @($Episode)
+    if ($lista.Count -eq 0 -or ($lista.Count -eq 1 -and [int]$lista[0] -eq 0)) {
+        return 'todos'
+    }
+    return ($lista -join ', ')
+}
+
+# Etapa 22 (restrição na Etapa 23): valida que -OutputFile depende de um único -Episode
 function Test-ParametrosOutputFile {
     param(
         [string]$OutputFile,
-        [int]$Episode
+        [int[]]$Episode = @(0)
     )
 
-    if (-not [string]::IsNullOrWhiteSpace($OutputFile) -and $Episode -le 0) {
-        throw 'O parâmetro -OutputFile só pode ser utilizado em conjunto com -Episode.'
+    if (-not [string]::IsNullOrWhiteSpace($OutputFile)) {
+        $lista = @($Episode | Sort-Object -Unique)
+        if ($lista.Count -eq 1 -and [int]$lista[0] -le 0) {
+            throw 'O parâmetro -OutputFile só pode ser utilizado em conjunto com -Episode.'
+        }
+        if ($lista.Count -ne 1 -or [int]$lista[0] -le 0) {
+            throw 'O parâmetro -OutputFile só pode ser utilizado em conjunto com um único episódio em -Episode.'
+        }
     }
     return $true
 }
@@ -304,16 +357,17 @@ function Resolve-OutputFile {
     return $nome
 }
 
-# Etapa 22: confirmação para -Season All + -Episode + -OutputFile múltiplas Seasons
+# Etapa 22 (lista na Etapa 23): confirmação para -Season All + -Episode + -OutputFile múltiplas Seasons
 function Confirmar-OutputFileMultiSeason {
     param(
         [int]$QuantidadeSeasons,
-        [int]$Episode,
+        [int[]]$Episode = @(0),
         [string]$OutputFile
     )
 
+    $rotuloEpisodios = Format-Episodes -Episode $Episode
     $mensagem = "Atenção: o AnimesOnlineCC possui $QuantidadeSeasons Season(s) na URL. " +
-        "Com -Season All e -Episode $Episode, o script fará o download do respectivo episódio $Episode " +
+        "Com -Season All e -Episode $rotuloEpisodios, o script fará o download do respectivo episódio $rotuloEpisodios " +
         "de cada Season e todos os arquivos terão o mesmo nome: '$OutputFile'."
     Write-Log -Level Summary -Message $mensagem
 
@@ -378,7 +432,8 @@ try {
     Test-ParametrosLog -LogLevel $LogLevel -LogFile $LogFile | Out-Null
     Initialize-Log -LogLevel $LogLevel -LogFile $LogFile
 
-    Test-ParametrosOutputFile -OutputFile $OutputFile -Episode $Episode | Out-Null
+    $EpisodeResolvido = @(Resolve-Episodes -Episode $Episode)
+    Test-ParametrosOutputFile -OutputFile $OutputFile -Episode $EpisodeResolvido | Out-Null
     $OutputFileEfetivo = Resolve-OutputFile -OutputFile $OutputFile
 
     $SiteResolvido = Resolve-Site -Url $URL -Site $Site
@@ -634,7 +689,7 @@ function Invoke-AnimesOnlineCcDownload {
 
         [int]$ChunkSize = 1048576,
 
-        [int]$Episode = 0,         # Etapa 21: 0 = todos; N > 0 = apenas a episódio N
+        [int[]]$Episode = @(0),    # Etapa 23: 0 = todos; N, N,M,... = episódios selecionados
 
         [string]$OutputDir = '',  # Etapa 21: pasta final exata (ou '' para padrão)
 
@@ -651,11 +706,20 @@ function Invoke-AnimesOnlineCcDownload {
         throw "Nenhuma Season corresponde a '$Season' na URL informada ($UrlPrincipal)."
     }
 
-    # Etapa 21: valida a existência do episódio solicitado ANTES de criar qualquer pasta
-    if ($Episode -gt 0) {
-        $existeEpisode = @($selecionadas | Where-Object { @($_.Episodes).Count -ge $Episode }).Count -gt 0
-        if (-not $existeEpisode) {
-            Write-Log -Level Warn -Message "AnimesOnlineCC: episódio/episódio $Episode não encontrada nas Temporadas selecionadas."
+    $episodiosDesejados = @($Episode | Sort-Object -Unique)
+    $todosOsEpisodios = $episodiosDesejados.Count -eq 1 -and [int]$episodiosDesejados[0] -eq 0
+    if (-not $todosOsEpisodios) {
+        $episodiosDesejados = @($episodiosDesejados | Where-Object { $_ -gt 0 })
+    }
+
+    # Etapa 23: valida se algum dos episódios solicitados existe ANTES de criar qualquer pasta
+    if (-not $todosOsEpisodios) {
+        $existeAlgum = @($selecionadas | Where-Object {
+            $qtd = @($_.Episodes).Count
+            @($episodiosDesejados | Where-Object { $_ -le $qtd }).Count -gt 0
+        }).Count -gt 0
+        if (-not $existeAlgum) {
+            Write-Log -Level Warn -Message "AnimesOnlineCC: nenhum dos episódios solicitados ($(Format-Episodes -Episode $episodiosDesejados)) foi encontrado nas Temporadas selecionadas."
             return [pscustomobject]@{
                 Total      = 1
                 Sucesso    = 0
@@ -684,22 +748,31 @@ function Invoke-AnimesOnlineCcDownload {
         else {
             Join-Path $AnimeDir ("Temporada $numero")
         }
-        [void](Criar-Diretorio -Caminho $SeasonDir)
-
         $Episodes = @($temp.Episodes)
         $qtdEpisodes = $Episodes.Count
-        if ($Episode -gt $qtdEpisodes) {
-            Write-Log -Level Debug -Message "AnimesOnlineCC: Temporada $numero possui menos de $Episode episódio(s); ignorando."
-            continue
+
+        # Etapa 23: substitui o intervalo $inicio..$fim pela lista de números solicitados
+        if ($todosOsEpisodios) {
+            $indices = if ($qtdEpisodes -gt 0) { @(1..$qtdEpisodes) } else { @() }
+            $ausentes = @()
+        }
+        else {
+            $indices = @($episodiosDesejados | Where-Object { $_ -le $qtdEpisodes })
+            $ausentes = @($episodiosDesejados | Where-Object { $_ -gt $qtdEpisodes })
+            if ($ausentes.Count -gt 0) {
+                $disponiveis = if ($qtdEpisodes -gt 0) { "1..$qtdEpisodes" } else { 'nenhum' }
+                Write-Log -Level Warn -Message "AnimesOnlineCC: Temporada $numero não possui o(s) episódio(s) $(Format-Episodes -Episode $ausentes) (disponíveis: $disponiveis); ignorando."
+                $falha += $ausentes.Count
+            }
         }
 
-        $inicio = if ($Episode -gt 0) { $Episode } else { 1 }
-        $fim = if ($Episode -gt 0) { $Episode } else { $qtdEpisodes }
-        $total += ($fim - $inicio + 1)
+        $total += ($indices.Count + $ausentes.Count)
+        if ($indices.Count -eq 0) { continue }
+        [void](Criar-Diretorio -Caminho $SeasonDir)
 
         Write-Log -Level Info -Message "AnimesOnlineCC: $($temp.Titulo) ($qtdEpisodes episódio(s))"
 
-        for ($idx = $inicio; $idx -le $fim; $idx++) {
+        foreach ($idx in $indices) {
             $nomeArquivo = if (-not [string]::IsNullOrWhiteSpace($OutputFile)) {
                 # Etapa 22: usa nome de arquivo customizado quando informado
                 $OutputFile
@@ -1121,7 +1194,7 @@ function Invoke-AnimesDigitalDownload {
 
         [int]$ParallelLimit = 5,
 
-        [int]$Episode = 0,         # Etapa 21: 0 = todos; N > 0 = apenas o episódio N
+        [int[]]$Episode = @(0),    # Etapa 23: 0 = todos; N, N,M,... = episódios selecionados
 
         [string]$OutputDir = '', # Etapa 21: pasta final exata (ou '' para padrão)
 
@@ -1133,13 +1206,21 @@ function Invoke-AnimesDigitalDownload {
         throw "Nenhum episódio encontrado na URL informada ($UrlPrincipal). Verifique o link."
     }
 
-    # Etapa 21: filtra pelo número real do episódio antes de criar qualquer pasta
-    if ($Episode -gt 0) {
-        $Episodes = @($Episodes | Where-Object { [int]$_.Episode -eq $Episode })
-        if ($Episodes.Count -eq 0) {
-            Write-Log -Level Warn -Message "AnimesDigital: episódio $Episode não encontrado na URL informada ($UrlPrincipal)."
+    # Etapa 23: filtra pelo número real dos episódios ANTES de criar qualquer pasta
+    $ausentes = @()
+    $desejados = @($Episode | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+    if ($desejados.Count -gt 0) {
+        $disponiveis = @($Episodes | ForEach-Object { [int]$_.Episode })
+        $encontrados = @($desejados | Where-Object { $disponiveis -contains $_ })
+        $ausentes = @($desejados | Where-Object { $disponiveis -notcontains $_ })
+        if ($ausentes.Count -gt 0) {
+            Write-Log -Level Warn -Message "AnimesDigital: episódio(s) $(Format-Episodes -Episode $ausentes) não encontrado(s) na URL informada ($UrlPrincipal); ignorando."
+        }
+        if ($encontrados.Count -eq 0) {
+            Write-Log -Level Warn -Message "AnimesDigital: nenhum dos episódios solicitados ($(Format-Episodes -Episode $desejados)) foi encontrado na URL informada ($UrlPrincipal)."
             return [pscustomobject]@{ Total = 1; Sucesso = 0; Pulados = 0; Falhas = 1 }
         }
+        $Episodes = @($Episodes | Where-Object { $encontrados -contains [int]$_.Episode } | Sort-Object Episode)
     }
 
     $destinoDir = if ([string]::IsNullOrWhiteSpace($OutputDir)) { $SeasonDir } else { $OutputDir }
@@ -1153,10 +1234,16 @@ function Invoke-AnimesDigitalDownload {
     $pulados = 0
     $falha = 0
 
+    # Etapa 23: episódios inexistentes na lista são avisados e contabilizados como falha
+    if ($ausentes.Count -gt 0) {
+        $total += $ausentes.Count
+        $falha += $ausentes.Count
+    }
+
     $idx = 0
-    foreach ($episode in $Episodes) {
+    foreach ($itemEpisode in $Episodes) {
         $idx++
-        $numeroEpisode = [int]$episode.Episode
+        $numeroEpisode = [int]$itemEpisode.Episode
         if ($numeroEpisode -lt 1) { $numeroEpisode = $idx }
 
         $outputPath = if (-not [string]::IsNullOrWhiteSpace($OutputFile)) {
@@ -1165,7 +1252,7 @@ function Invoke-AnimesDigitalDownload {
         } else {
             Get-CaminhoEpisodeAnimesDigital -SeasonDir $destinoDir -Episode $numeroEpisode
         }
-        $episodeName = $episode.Url.TrimEnd('/').Split('/')[-1]
+        $episodeName = $itemEpisode.Url.TrimEnd('/').Split('/')[-1]
 
         Write-Log -Level Info -Message "  Episódio $numeroEpisode ($idx/$($Episodes.Count)): $episodeName"
 
@@ -1180,7 +1267,7 @@ function Invoke-AnimesDigitalDownload {
         $total++
 
         $ok = $false
-        $videoUrl = Obter-VideoM3u8 -EpisodePageUrl $episode.Url
+        $videoUrl = Obter-VideoM3u8 -EpisodePageUrl $itemEpisode.Url
         if ($videoUrl -eq 'manual' -or [string]::IsNullOrWhiteSpace($videoUrl)) {
             Write-Log -Level Debug -Message '    Playlist m3u8 não disponível; tentando Player 2 (Blogspot/Blogger).'
         }
@@ -1189,7 +1276,7 @@ function Invoke-AnimesDigitalDownload {
             # KeepTempDir/ParallelLimit/referer propagados explicitamente; sem aria2c.
             $ok = Processar-M3u8 -M3u8Url $videoUrl -OutputPath $outputPath `
                 -Headers (Get-Headers-AnimesDigital-Cdn) `
-                -RefererUrl $episode.Url `
+                -RefererUrl $itemEpisode.Url `
                 -ParallelLimit $ParallelLimit `
                 -KeepTempDir $KeepTempDir `
                 -PreferirWebClient
@@ -1197,7 +1284,7 @@ function Invoke-AnimesDigitalDownload {
 
         # Fallback (Etapa 20): Player 2 (Blogspot/Blogger) quando o Player FHD falhar
         if (-not $ok) {
-            $ok = Invoke-AnimesDigitalBlogspotFallback -EpisodePageUrl $episode.Url `
+            $ok = Invoke-AnimesDigitalBlogspotFallback -EpisodePageUrl $itemEpisode.Url `
                 -OutputPath $outputPath -Episode $numeroEpisode `
                 -ParallelLimit $ParallelLimit -ChunkSize $ChunkSize
         }
@@ -1250,8 +1337,9 @@ function Invoke-AnimesDigitalDownload {
 #    - case no dispatch da orquestração principal abaixo.
 # 4) Saída: sempre S{Season:D2}E{Episode:D2}.mp4 (Get-NomeArquivoEpisode).
 # 5) -KeepTempDir: só afeta fluxos com segmentos/HLS; downloads diretos não criam -TEMP.
-# 6) -Episode / -OutputDir (Etapa 21): opcionais, propagados pelo dispatch a
-#    ambos os módulos; módulos novos devem aceitá-los (padrão 0 e '') para reuso.
+# 6) -Episode / -OutputDir (Etapas 21 e 23): opcionais, propagados pelo dispatch a
+#    ambos os módulos; módulos novos devem aceitá-los (padrão @(0) e '') para reuso,
+#    tratando 0 como "todos" e listas [int[]] como seleção de episódios.
 
 # ------------------------------------------------------------------------------
 # ORQUESTRAÇÃO PRINCIPAL (Etapa 17)
@@ -1283,7 +1371,7 @@ function Write-ResumoFinal {
 
 try {
     Write-Log -Level Info -Message "Site: $SiteResolvido | Anime: $Anime | URL: $URL"
-    Write-Log -Level Info -Message "Temporada: $SeasonResolvida | Episódio: $Episode (0=todos) | KeepTempDir efetivo: $KeepTempDirEfetivo | ParallelLimit: $ParallelLimit | DownloadEngine: $DownloadEngine"
+    Write-Log -Level Info -Message "Temporada: $SeasonResolvida | Episódio(s): $(Format-Episodes -Episode $EpisodeResolvido) (0=todos) | KeepTempDir efetivo: $KeepTempDirEfetivo | ParallelLimit: $ParallelLimit | DownloadEngine: $DownloadEngine"
     if (-not [string]::IsNullOrWhiteSpace($OutputDirEfetiva)) {
         Write-Log -Level Info -Message "Diretório de saída customizado: $OutputDirEfetiva"
     }
@@ -1291,12 +1379,12 @@ try {
         Write-Log -Level Info -Message "Nome de arquivo de saída customizado: $OutputFileEfetivo"
     }
 
-    # Etapa 22: -Season All + -Episode + -OutputFile múltiplas Seasons
-    if ($SiteResolvido -eq 'AnimesOnlineCC' -and -not [string]::IsNullOrWhiteSpace($OutputFileEfetivo) -and $Episode -gt 0 -and $SeasonResolvida -ieq 'All') {
+    # Etapa 22 (correção do Out-Null e lista na Etapa 23): -Season All + -Episode + -OutputFile múltiplas Seasons
+    if ($SiteResolvido -eq 'AnimesOnlineCC' -and -not [string]::IsNullOrWhiteSpace($OutputFileEfetivo) -and @($EpisodeResolvido | Where-Object { $_ -gt 0 }).Count -gt 0 -and $SeasonResolvida -ieq 'All') {
         try {
-            $Seasons = @(Obter-SeasonsEAcoes -UrlPrincipal $URL) | Out-Null
+            $Seasons = @(Obter-SeasonsEAcoes -UrlPrincipal $URL)
             if ($Seasons.Count -gt 1) {
-                $continua = Confirmar-OutputFileMultiSeason -QuantidadeSeasons $Seasons.Count -Episode $Episode -OutputFile $OutputFileEfetivo
+                $continua = Confirmar-OutputFileMultiSeason -QuantidadeSeasons $Seasons.Count -Episode $EpisodeResolvido -OutputFile $OutputFileEfetivo
                 if (-not $continua) {
                     Write-Log -Level Summary -Message 'Operação cancelada pelo usuário (conforme resposta No). Nenhum download foi iniciado.'
                     exit 0
@@ -1315,13 +1403,13 @@ try {
             # KeepTempDir não tem efeito (download direto, sem -TEMP)
             $resultado = Invoke-AnimesOnlineCcDownload -UrlPrincipal $URL -AnimeDir $AnimeDir `
                 -Season $SeasonResolvida -Connections $ConnectionsPerServer -ChunkSize $ChunkSize `
-                -Episode $Episode -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo
+                -Episode $EpisodeResolvido -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo
         }
         'AnimesDigital' {
             # Fluxo HLS/Segments; -KeepTempDir padrão mantém <SxxExx>-TEMP
             $resultado = Invoke-AnimesDigitalDownload -UrlPrincipal $URL -AnimeDir $AnimeDir -SeasonDir $SeasonDir `
                 -KeepTempDir $KeepTempDirEfetivo -ParallelLimit $ParallelLimit `
-                -Episode $Episode -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo
+                -Episode $EpisodeResolvido -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo
         }
         default {
             throw "Site não suportado no dispatch: '$SiteResolvido'."
