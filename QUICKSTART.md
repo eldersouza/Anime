@@ -48,7 +48,13 @@ Overgeared\
 ```powershell
 # Download de Solo Leveling - Temporada 1
 .\animesdl.ps1 -Anime "Solo Leveling" -URL "https://animesdigital.org/solo-leveling" -Season 1
+
+# -Season define a pasta e o prefixo dos arquivos (a busca no site usa apenas a URL)
+.\animesdl.ps1 -Anime "Fukigen na Mononokean" -URL "https://animesdigital.org/anime/a/fukigen-na-mononokean-tsuzuki" -Season 2 -Episode 10..11
+# => Fukigen na Mononokean\Temporada 2\S02E10.mp4 e S02E11.mp4
 ```
+
+> No AnimesDigital, `-Season` **não** filtra/busca episódios no site (o site não organiza temporadas na URL); ele define apenas a pasta `Temporada N` e o nome `S{NN}E<Episódio>.mp4`. Com `-Season All`, cai para `1` (`Temporada 1\S01E...`).
 
 ---
 

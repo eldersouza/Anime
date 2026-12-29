@@ -12,7 +12,9 @@
     automaticamente o site, ou use -Site para override manual.
 .PARAMETER Season
     Número da Season a ser baixada, ou "All" para baixar todas as Seasons.
-    No AnimesDigital, qualquer valor é normalizado para 1 (sempre "Season 1").
+    No AnimesDigital, a Season NÃO é usada para buscar/listar episódios no site (o site não organiza Seasons na URL);
+    porém o valor informado é usado para nomear/salvar os arquivos e a pasta (ex.: -Season 2 => Temporada 2 / S02E10.mp4).
+    No AnimesDigital, -Season All é tratado como 1 para nomeação/pasta (com aviso).
 .PARAMETER Site
     Site alvo: Auto (padrão - auto-detecção), AnimesOnlineCC, ou AnimesDigital.
 .PARAMETER Episode
@@ -190,7 +192,10 @@ function Resolve-Site {
     throw "Não foi possível detectar o site automaticamente pela URL '$Url'. Informe -Site (AnimesOnlineCC ou AnimesDigital)."
 }
 
-# Retorna [int] (Season específica / 1 no AnimesDigital) ou 'All' (todas no AnimesOnlineCC)
+# Retorna [int] (Season específica) ou 'All' (todas no AnimesOnlineCC).
+# AnimesDigital: -Season é ignorado na BUSCA no site, mas usado para nomeação/pasta.
+#   - inteiro positivo -> usa esse número (ex.: 2 => Temporada 2 / S02E...)
+#   - 'All' -> fallback para 1 (com aviso), mantendo padrão atual
 function Resolve-Season {
     param(
         [Parameter(Mandatory = $true)]
@@ -204,11 +209,23 @@ function Resolve-Season {
     $valor = $Season.Trim()
 
     if ($Site -eq 'AnimesDigital') {
-        # O site não organiza Seasons na página: sempre grava em "Season 1"
-        if ($valor -ne '1') {
-            Write-Log -Level Warn -Message "O AnimesDigital não possui Temporadas no site; o valor '$Season' foi convertido para 1 (pasta 'Temporada 1')."
+        # O site não organiza Seasons na página: a busca/listagem ignora -Season.
+        # Porém o valor é usado para nomeação/pasta de saída.
+        if ($valor -ieq 'All') {
+            Write-Log -Level Warn -Message "O AnimesDigital não possui Temporadas no site; 'All' foi tratado como 1 para nomeação/pasta (pasta 'Temporada 1')."
+            return 1
         }
-        return 1
+        if ($valor -match '^\d+$') {
+            $numero = [int]$valor
+            if ($numero -lt 1) {
+                throw "Número de Temporada inválido em -Season '$Season'. Informe um inteiro positivo ou 'All'."
+            }
+            if ($numero -ne 1) {
+                Write-Log -Level Info -Message "AnimesDigital: -Season $numero será usado apenas para nomeação/pasta (Temporada $numero / S$('{0:D2}' -f $numero)E...). A busca de episódios no site continua ignorando a Temporada."
+            }
+            return $numero
+        }
+        throw "Valor inválido em -Season '$Season'. Para AnimesDigital informe um inteiro positivo (ex.: 1) ou 'All'."
     }
 
     # AnimesOnlineCC: número específico ou 'All'
@@ -478,7 +495,7 @@ function Resolve-CaminhosBase {
     $SeasonDir = $null
 
     if ($Site -eq 'AnimesDigital') {
-        $SeasonDir = Join-Path $AnimeDir 'Temporada 1'
+        $SeasonDir = Join-Path $AnimeDir ("Temporada $SeasonNumero")
     }
 
     return [pscustomobject]@{
@@ -985,7 +1002,8 @@ function Obter-Episodes {
     }
 }
 
-# Caminho final de um episódio do AnimesDigital: sempre <SeasonDir>\S01E<Episode>.mp4
+# Caminho final de um episódio do AnimesDigital: <SeasonDir>\S{Season:D2}E{Episode:D2}.mp4
+# A Season é usada para nomeação/pasta (vem de -Season), mas a busca no site ignora a Season.
 function Get-CaminhoEpisodeAnimesDigital {
     param(
         [Parameter(Mandatory = $true)]
@@ -993,10 +1011,14 @@ function Get-CaminhoEpisodeAnimesDigital {
 
         [Parameter(Mandatory = $true)]
         [ValidateRange(1, 9999)]
-        [int]$Episode
+        [int]$Episode,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(1, 9999)]
+        [int]$Season = 1
     )
 
-    return Join-Path $SeasonDir (Get-NomeArquivoEpisode -Season 1 -Episode $Episode)
+    return Join-Path $SeasonDir (Get-NomeArquivoEpisode -Season $Season -Episode $Episode)
 }
 
 # ==============================================================================
@@ -1260,7 +1282,9 @@ function Invoke-AnimesDigitalDownload {
 
         [string]$OutputDir = '', # Etapa 21: pasta final exata (ou '' para padrão)
 
-        [string]$OutputFile = ''     # Etapa 22: nome do arquivo final (ou '' para padrão)
+        [string]$OutputFile = '',     # Etapa 22: nome do arquivo final (ou '' para padrão)
+
+        [int]$Season = 1 # Usado apenas para nomeação/pasta (a busca no site ignora a Season)
     )
 
     $Episodes = @(Obter-Episodes -UrlPrincipal $UrlPrincipal)
@@ -1312,7 +1336,7 @@ function Invoke-AnimesDigitalDownload {
             # Etapa 22: usa nome de arquivo customizado quando informado
             Join-Path $destinoDir $OutputFile
         } else {
-            Get-CaminhoEpisodeAnimesDigital -SeasonDir $destinoDir -Episode $numeroEpisode
+            Get-CaminhoEpisodeAnimesDigital -SeasonDir $destinoDir -Episode $numeroEpisode -Season $Season
         }
         $episodeName = $itemEpisode.Url.TrimEnd('/').Split('/')[-1]
 
@@ -1469,9 +1493,10 @@ try {
         }
         'AnimesDigital' {
             # Fluxo HLS/Segments; -KeepTempDir padrão mantém <SxxExx>-TEMP
+            # -Season é usado para nomeação/pasta; a busca/listagem no site ignora a Season.
             $resultado = Invoke-AnimesDigitalDownload -UrlPrincipal $URL -AnimeDir $AnimeDir -SeasonDir $SeasonDir `
                 -KeepTempDir $KeepTempDirEfetivo -ParallelLimit $ParallelLimit `
-                -Episode $EpisodeResolvido -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo
+                -Episode $EpisodeResolvido -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo -Season $SeasonNumeroParaCaminho
         }
         default {
             throw "Site não suportado no dispatch: '$SiteResolvido'."

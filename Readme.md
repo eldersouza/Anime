@@ -35,7 +35,7 @@ cd animesdl
 |-----------|------|--------|-----------|
 | `-Anime` | string | obrigatório | Nome da pasta do anime |
 | `-URL` | string | obrigatório | URL do anime (auto-detecta o site) |
-| `-Season` | string | obrigatório | Número da temporada ou "All" (AnimesDigital normaliza para `1`) |
+| `-Season` | string | obrigatório | Número da temporada ou "All". No AnimesDigital, a busca de episódios no site ignora o valor (usa apenas a URL), mas ele define a pasta/nome dos arquivos (ex.: `-Season 2` → `Temporada 2\S02E10.mp4`); `All` → `1` |
 | `-Site` | enum | "Auto" | `Auto` (auto-detecção pela URL), `AnimesOnlineCC` ou `AnimesDigital` |
 | `-Episode` | object[] | 0 | `0` = todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (ex.: `1..3`, `3..1`, `"1..3"`, `"1..3,7"`) = episódios específicos (duplicados removidos e ordenados) |
 | `-OutputDir` | string | - | Pasta final exata para saída (sem anexar `<Anime>\Temporada X`) |
@@ -71,6 +71,10 @@ cd animesdl
 
 # Remover pasta temporária após download
 .\animesdl.ps1 -Anime "Rebirth of the Urban Battalion" -URL "https://animesdigital.org/rebirth-of-the-urban-battalion" -Season 1 -KeepTempDir $false
+
+# -Season define a pasta/nome dos arquivos (a busca no site continua usando só a URL)
+.\animesdl.ps1 -Anime "Fukigen na Mononokean" -URL "https://animesdigital.org/anime/a/fukigen-na-mononokean-tsuzuki" -Season 2 -Episode 10..11 -KeepTempDir $false
+# => Temporada 2\S02E10.mp4 e Temporada 2\S02E11.mp4
 ```
 
 ### Downloads Personalizados
@@ -95,7 +99,7 @@ AnimesOnlineCC (padrão, sem `-OutputDir`):
     └── S01E03.mp4
 ```
 
-AnimesDigital (padrão, sem `-OutputDir`): `<Anime>\Season 1\S01E01.mp4`.
+AnimesDigital (padrão, sem `-OutputDir`): `<Anime>\Temporada N\S{NN}E<Episódio>.mp4`, onde `N` é o valor de `-Season` (ou `1` quando `-Season All`). Ex.: `-Season 2 -Episode 10..11` → `Temporada 2\S02E10.mp4` e `Temporada 2\S02E11.mp4`. A busca/listagem de episódios no site continua ignorando `-Season` (usa somente a URL).
 Com `-OutputDir`, os arquivos são salvos diretamente na pasta informada.
 
 ## Funcionalidades

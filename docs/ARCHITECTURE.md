@@ -106,7 +106,9 @@ Nome: S{Season:D2}E{Episode:D2}.mp4 (ou -OutputFile, com um único episódio)
 ```
 URL → Resolve-Site → AnimesDigital
         ↓
-Obter-Episodes → Descoberta episódios na página
+Resolve-Season → -Season definido para nomeação/pasta (N ou All→1); ignorado na busca no site
+        ↓
+Obter-Episodes → Descoberta episódios na página (sem filtro de Season)
         ↓
 Resolve-Episodes (`0` = todos; `N`, `N,M,...`, `A..B`) → filtra pelo número real ANTES de criar pastas
         ↓
@@ -116,8 +118,8 @@ Select-MelhorM3u8 → HEAD request → seleciona melhor qualidade
         ↓
 Processar-M3u8 → Download segmentos (curl) → concatenação (FFmpeg)
         ↓
-Nome: S{Season:D2}E{Episode:D2}.mp4 (ou -OutputFile, com um único episódio)
-[TempDir: <Episode>-TEMP mantido por padrão, conforme -KeepTempDir]
+Nome: Temporada N\S{N:D2}E{Episode:D2}.mp4 (ou -OutputFile, com um único episódio)
+[TempDir: <NomeBase>-TEMP mantido por padrão, conforme -KeepTempDir]
 ```
 
 ## Estratégias de Download
@@ -153,7 +155,7 @@ Quando o Player FHD falha:
 |------------|---------|---------|
 | Arquivo | `S{Season:D2}E{Episode:D2}.mp4` (ou `-OutputFile`) | `S01E01.mp4` |
 | Pasta Anime | `<Anime>` | `Overgeared` |
-| Pasta Temporada | `Temporada X` (AnimesOnlineCC) / `Season 1` (AnimesDigital) | `Temporada 1` / `Season 1` |
+| Pasta Temporada | `Temporada N` (ambos os sites; no AnimesDigital `N` vem de `-Season`, `All`→`1`) | `Temporada 1` / `Temporada 2` |
 | Pasta Temp | `<NomeBase>-TEMP` | `S01E01-TEMP` |
 
 `-OutputDir` substitui essas pastas pela pasta final exata informada. `-Episode` aceita `0` (todos), lista (`1,2,5`) ou faixa inclusiva (`1..3`, `"1..3"`, `"1..3,7"`), sempre deduplicada e ordenada; episódios ausentes geram aviso e contam como falha, sem criar pastas órfãs se nenhum existir.
@@ -180,6 +182,7 @@ Quando o Player FHD falha:
 
 | Site | Valor | Comportamento |
 |------|-------|---------------|
-| AnimesOnlineCC | `N` | Apenas temporada N |
+| AnimesOnlineCC | `N` | Apenas temporada N (busca e nomeação) |
 | AnimesOnlineCC | `All` | Todas as temporadas |
-| AnimesDigital | qualquer | Sempre `Temporada 1` |
+| AnimesDigital | `N` | Ignorado na busca de episódios no site; usado para pasta `Temporada N` e nome `S{N:D2}E{Episode:D2}.mp4` |
+| AnimesDigital | `All` | Ignorado na busca; fallback para `1` (pasta `Temporada 1` / `S01E...`, com aviso) |

@@ -114,11 +114,11 @@ Quando não há playlist m3u8 disponível:
 
 ### Regra de Temporada e episódios
 
-- AnimesDigital não diferencia temporadas
-- Qualquer valor de `-Season` é normalizado para `1`
-- Arquivos salvos em `<Anime>\Season 1\S01E{Episode:D2}.mp4` (ou na pasta exata de `-OutputDir`)
+- AnimesDigital não diferencia temporadas na página: a **busca/listagem de episódios ignora `-Season`** (usa apenas a URL informada)
+- `-Season` é usado exclusivamente para **pasta e nomeação dos arquivos**: inteiro positivo `N` → `<Anime>\Temporada N\S{N:D2}E{Episode:D2}.mp4`; `-Season All` → fallback para `1` (com aviso), gravando em `<Anime>\Temporada 1\S01E{Episode:D2}.mp4`
+- Exemplo: `-Season 2 -Episode 10..11` → `Temporada 2\S02E10.mp4` e `Temporada 2\S02E11.mp4` (ou direto na pasta exata de `-OutputDir`, mantendo os nomes `S02E...`)
 - `-Episode`: `0` (padrão) baixa todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (`1..3`, `"1..3"`) filtra pelo **número real do episódio** antes de criar pastas. Duplicados são removidos e ordenados; ausentes geram aviso e são contabilizados como falha; se nenhum existir, nenhuma pasta é criada
-- A pasta `<Episode>-TEMP` segue `MEMORY.md` e `-KeepTempDir` (padrão `$true`: mantém)
+- A pasta `<NomeBaseDoEpisode>-TEMP` segue `MEMORY.md` e `-KeepTempDir` (padrão `$true`: mantém)
 
 ---
 
@@ -130,7 +130,7 @@ Quando não há playlist m3u8 disponível:
 | Motor | aria2c | FFmpeg |
 | Segmentos | Não | Sim |
 | TempDir | Ignorado | Mantido por padrão |
-| Temporadas | Sim | Não |
+| Temporadas | Sim (busca e nomeação) | Não na busca; `-Season` define pasta/nome |
 | Qualidade | Alta (1080p) | Alta (1080p+) |
 | Velocidade | Rápida | Moderada (concatenação) |
 | Dependências | aria2c | FFmpeg + curl |
