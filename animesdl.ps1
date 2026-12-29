@@ -218,7 +218,7 @@ function Resolve-Season {
     if ($valor -match '^\d+$') {
         $numero = [int]$valor
         if ($numero -lt 1) {
-            throw "Número de Season inválido em -Season '$Season'. Informe um inteiro positivo ou 'All'."
+            throw "Número de Temporada inválido em -Season '$Season'. Informe um inteiro positivo ou 'All'."
         }
         return $numero
     }
@@ -428,9 +428,9 @@ function Confirmar-OutputFileMultiSeason {
     )
 
     $rotuloEpisodios = Format-Episodes -Episode $Episode
-    $mensagem = "Atenção: o AnimesOnlineCC possui $QuantidadeSeasons Season(s) na URL. " +
+    $mensagem = "Atenção: o AnimesOnlineCC possui $QuantidadeSeasons Temporadas(s) na URL. " +
         "Com -Season All e -Episode $rotuloEpisodios, o script fará o download do respectivo episódio $rotuloEpisodios " +
-        "de cada Season e todos os arquivos terão o mesmo nome: '$OutputFile'."
+        "de cada Temporada e todos os arquivos terão o mesmo nome: '$OutputFile'."
     Write-Log -Level Summary -Message $mensagem
 
     while ($true) {
@@ -478,7 +478,7 @@ function Resolve-CaminhosBase {
     $SeasonDir = $null
 
     if ($Site -eq 'AnimesDigital') {
-        $SeasonDir = Join-Path $AnimeDir 'Season 1'
+        $SeasonDir = Join-Path $AnimeDir 'Temporada 1'
     }
 
     return [pscustomobject]@{
@@ -628,7 +628,7 @@ function Obter-SeasonsEAcoes {
 
             # Título da Season: <span class="title">Season N</span>
             $tituloMatch = [regex]::Match($tempHtml, '<span class="title">([^<]+)</span>')
-            $tituloSeason = if ($tituloMatch.Success) { $tituloMatch.Groups[1].Value.Trim() } else { "Season $numeroSeason" }
+            $tituloSeason = if ($tituloMatch.Success) { $tituloMatch.Groups[1].Value.Trim() } else { "Temporada $numeroSeason" }
 
             # Links de episódio: <a href="URL">Episode N</a>
             # (o link da imagem vem antes e não contém "Episode" no texto)
@@ -678,7 +678,7 @@ function Filtrar-Seasons {
     if ($filtradas.Count -eq 0) {
         $disponiveis = ($Seasons | ForEach-Object { $_.Numero }) -join ', '
         if ([string]::IsNullOrWhiteSpace($disponiveis)) { $disponiveis = 'nenhuma' }
-        throw "A Season $numeroDesejado não foi encontrada na página. Seasons disponíveis: $disponiveis."
+        throw "A Temporada $numeroDesejado não foi encontrada na página. Temporadas disponíveis: $disponiveis."
     }
 
     Write-Log -Level Debug -Message "AnimesOnlineCC: Temporada $numeroDesejado selecionada ($($filtradas[0].Episodes.Count) episódio(s))."
@@ -760,12 +760,12 @@ function Invoke-AnimesOnlineCcDownload {
 
     $Seasons = @(Obter-SeasonsEAcoes -UrlPrincipal $UrlPrincipal)
     if ($Seasons.Count -eq 0) {
-        throw "Nenhuma Season encontrada na URL informada ($UrlPrincipal). Verifique o link."
+        throw "Nenhuma Temporada encontrada na URL informada ($UrlPrincipal). Verifique o link."
     }
 
     $selecionadas = @(Filtrar-Seasons -Seasons $Seasons -Season $Season)
     if ($selecionadas.Count -eq 0) {
-        throw "Nenhuma Season corresponde a '$Season' na URL informada ($UrlPrincipal)."
+        throw "Nenhuma Temporada corresponde a '$Season' na URL informada ($UrlPrincipal)."
     }
 
     $episodiosDesejados = @($Episode | Sort-Object -Unique)
@@ -792,7 +792,7 @@ function Invoke-AnimesOnlineCcDownload {
         }
     }
 
-    # Só cria a pasta do Anime depois de confirmar que a Season/episódio solicitada existe
+    # Só cria a pasta do Anime depois de confirmar que a Temporada/episódio solicitada existe
     [void](Criar-Diretorio -Caminho $AnimeDir)
 
     $total = 0
@@ -802,8 +802,8 @@ function Invoke-AnimesOnlineCcDownload {
 
     foreach ($temp in $selecionadas) {
         $numero = [int]$temp.Numero
-        # Etapa 21: com -OutputDir e Season única, grava direto na pasta informada;
-        # com -Season All usa subpastas "Season N" para evitar colisão de nomes.
+        # Etapa 21: com -OutputDir e Temporada única, grava direto na pasta informada;
+        # com -Season All usa subpastas "Temporada N" para evitar colisão de nomes.
         $SeasonDir = if (-not [string]::IsNullOrWhiteSpace($OutputDir) -and $Season -ne 'All') {
             $OutputDir
         }
