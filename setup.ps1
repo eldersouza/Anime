@@ -1,25 +1,31 @@
-<#
+﻿<#
 .SYNOPSIS
     Script de verificação e instalação de dependências para o AnimesDL.
 .DESCRIPTION
     Este script verifica se as dependências necessárias estão instaladas
-    (aria2c, FFmpeg, curl.exe) e instala automaticamente através do
+    (aria2c, FFmpeg, curl.exe, git) e instala automaticamente através do
     Chocolatey se necessário.
 .PARAMETER AutoInstall
     Instala automaticamente dependências ausentes via Chocolatey.
     Requer permissões de administrador.
 .PARAMETER Force
     Força a instalação mesmo que tudo já esteja instalado.
+.PARAMETER InstallGit
+    Inclui a instalação do Git na lista de dependências a serem instaladas.
+    O Git é opcional para o funcionamento do script, mas necessário para clonar o repositório.
 .EXAMPLE
     # Verificar apenas
     .\setup.ps1
 
 .EXAMPLE
-    # Verificar e instalar automaticamente
+    # Verificar e instalar automaticamente (aria2c, FFmpeg, curl.exe)
     .\setup.ps1 -AutoInstall
 
 .EXAMPLE
+    # Verificar e instalar automaticamente incluindo Git
+    .\setup.ps1 -AutoInstall -InstallGit
 
+.EXAMPLE
     # Verificar e forçar reinstalação
     .\setup.ps1 -AutoInstall -Force
 #>
@@ -27,7 +33,8 @@
 [CmdletBinding()]
 param(
     [switch]$AutoInstall,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$InstallGit
 )
 
 # ==============================================================================
@@ -62,6 +69,16 @@ function Test-Curl {
             return $null -ne $result
         }
         return $false
+    }
+    catch {
+        return $false
+    }
+}
+
+function Test-Git {
+    try {
+        $result = git --version 2>$null
+        return $result -match 'git version'
     }
     catch {
         return $false
@@ -140,6 +157,27 @@ function Install-FFmpeg {
     }
 }
 
+function Install-Git {
+    Write-Host "Instalando Git via Chocolatey..." -ForegroundColor Yellow
+    
+    if (-not (Test-Chocolatey)) {
+        if (-not (Install-Chocolatey)) {
+            return $false
+        }
+    }
+    
+    try {
+        choco install git -y --install-args "'/quiet'"
+        Write-Host "Git instalado com sucesso!" -ForegroundColor Green
+        return $true
+    }
+    catch {
+        Write-Host "Falha ao instalar Git: $_" -ForegroundColor Red
+        Write-Host "Para instalar manualmente, siga: https://git-scm.com/install/windows" -ForegroundColor Yellow
+        return $false
+    }
+}
+
 # ==============================================================================
 # Main
 # ==============================================================================
@@ -154,6 +192,7 @@ $results = @{
     'aria2c'       = $false
     'FFmpeg'       = $false
     'curl.exe'     = $false
+    'Git'          = $false
 }
 
 # Verificar existentes
@@ -202,18 +241,40 @@ if (Test-Curl) {
     Write-Host "       (normalmente incluso no Windows)" -ForegroundColor Yellow
 }
 
+# Git
+if ($InstallGit) {
+    if (Test-Git) {
+        $results['Git'] = $true
+        Write-Host "[OK] Git está instalado" -ForegroundColor Green
+    } else {
+        Write-Host "[FALTO] Git não encontrado" -ForegroundColor Red
+        if ($AutoInstall) {
+            $results['Git'] = Install-Git
+        }
+    }
+}
+
 Write-Host ""
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host "  Resumo" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 
-$required = @('Chocolatey', 'aria2c', 'FFmpeg', 'curl.exe')
+# Definir lista de dependências baseada em parâmetros
+if ($InstallGit) {
+    $required = @('Chocolatey', 'aria2c', 'FFmpeg', 'curl.exe', 'Git')
+} else {
+    $required = @('Chocolatey', 'aria2c', 'FFmpeg', 'curl.exe')
+}
+
 $missing = $required | Where-Object { -not $results[$_] }
 
 if ($missing.Count -eq 0) {
     Write-Host "Todas as dependências estão instaladas!" -ForegroundColor Green
     Write-Host ""
     Write-Host "O script animesdl.ps1 está pronto para uso." -ForegroundColor Yellow
+    if ($InstallGit) {
+        Write-Host "Você pode clonar o repositório usando: git clone https://github.com/eldersouza/animesdl.git" -ForegroundColor Green
+    }
 } else {
     Write-Host "Dependências faltando: $($missing -join ', ')" -ForegroundColor Red
     Write-Host ""
@@ -221,12 +282,18 @@ if ($missing.Count -eq 0) {
     if ($AutoInstall) {
         Write-Host "Tente reinstalar as dependências:" -ForegroundColor Yellow
         Write-Host "  .\setup.ps1 -AutoInstall" -ForegroundColor Gray
+        if ($InstallGit) {
+            Write-Host "  .\setup.ps1 -AutoInstall -InstallGit" -ForegroundColor Gray
+        }
     } else {
         Write-Host "Para instalar automaticamente, execute:" -ForegroundColor Yellow
         Write-Host "  .\setup.ps1 -AutoInstall" -ForegroundColor Gray
         Write-Host ""
         Write-Host "Ou instale manualmente:" -ForegroundColor Yellow
         Write-Host "  choco install aria2 ffmpeg -y" -ForegroundColor Gray
+        if ($InstallGit) {
+            Write-Host "  choco install git -y" -ForegroundColor Gray
+        }
     }
 }
 
