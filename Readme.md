@@ -1,8 +1,10 @@
-# AnimesDL - Download de Vídeos de Animes para Estudo
+# AnimesDL - Download de Animes pra fins de Backup
 
-Script PowerShell para download de vídeos de episódios de animes de plataformas como **AnimesOnlineCC** e **AnimesDigital**.
+Script PowerShell para download de episódios de animes de plataformas como **AnimesOnlineCC** e **AnimesDigital** com o intuito de fazer backup para assistir posteriormente para evitar que o site saia do ar e não seja possível assistir os animes desejados.
 
-## Requisitos
+## Pré-requisitos
+
+### A) Obrigatórios:
 
 - PowerShell 5.1 ou superior
 - aria2c (instalado automaticamente via Chocolatey ou manualmente)
@@ -11,11 +13,27 @@ Script PowerShell para download de vídeos de episódios de animes de plataforma
 
 > ⚠️ Instale o Chocolatey com permissões de administrador para instalação automática de dependências.
 
+### B) Opcionais:
+
+- git
+
 ## Instalação
+
+### A) Pré-requisitos
+
+```powershell
+# Verificar dependências
+.\setup.ps1
+
+# Ou instalar tudo automaticamente
+.\setup.ps1 -AutoInstall
+```
+
+### B) Script animesdl.ps1
 
 ```powershell
 # Clonar ou baixar o script
-git clone https://github.com/seu-repositorio/animesdl.git
+git clone https://github.com/eldersouza/animesdl.git
 cd animesdl
 ```
 
@@ -81,7 +99,7 @@ cd animesdl
 
 ```powershell
 # Usar pasta de saída personalizada
-.\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesdigital.org/my-hero-academia" -Season 1 -OutputDir "C:\Vídeos\Studies"
+.\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesdigital.org/my-hero-academia" -Season 1 -OutputDir "C:\Vídeos\Animes"
 
 # Baixar episódio específico com engine Aria2c (quando disponível)
 .\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesonlinecc.to/my-hero-academia" -Season 1 -Episode 10 -DownloadEngine Aria2c
@@ -89,7 +107,7 @@ cd animesdl
 
 ## Estrutura de Pastas Gerada
 
-AnimesOnlineCC (padrão, sem `-OutputDir`):
+** AnimesOnlineCC ** (padrão, sem `-OutputDir`):
 
 ```
 <Anime>\
@@ -99,8 +117,21 @@ AnimesOnlineCC (padrão, sem `-OutputDir`):
     └── S01E03.mp4
 ```
 
-AnimesDigital (padrão, sem `-OutputDir`): `<Anime>\Temporada N\S{NN}E<Episódio>.mp4`, onde `N` é o valor de `-Season` (ou `1` quando `-Season All`). Ex.: `-Season 2 -Episode 10..11` → `Temporada 2\S02E10.mp4` e `Temporada 2\S02E11.mp4`. A busca/listagem de episódios no site continua ignorando `-Season` (usa somente a URL).
-Com `-OutputDir`, os arquivos são salvos diretamente na pasta informada.
+**AnimesDigital** (padrão, sem `-OutputDir`): 
+
+- `<Anime>\Temporada N\S{NN}E<Episódio>.mp4`, onde `N` é o valor de `-Season` (ou `1` quando `-Season All`). 
+
+Ex.: Utilizando o parâmetro `-Season 2 -Episode 10..11`:
+
+```
+<Anime>\
+└── Temporada 2\
+    ├── S02E10.mp4
+    ├── S02E11.mp4
+```
+
+  - A busca/listagem de episódios no site ignora `-Season` (usa somente a URL).
+  - Com `-OutputDir`, os arquivos são salvos diretamente na pasta informada.
 
 ## Funcionalidades
 
@@ -130,15 +161,6 @@ Níveis de log disponíveis:
 - `Info` - Progresso dos downloads e timestamps
 - `Debug` - URLs, headers, itags e detalhes técnicos
 
-## Testes
-
-```powershell
-# Executar testes unitários (offline, sem acesso a sites)
-.\tests\Test-AnimesDL.ps1
-```
-
-> ⚠️ Conforme `MEMORY.md`, antes de executar **qualquer** teste é obrigatório informar o comando e parâmetros completos, pedir permissão e informar a URL quando o teste envolver acesso real a sites.
-
 ## Documentação Adicional
 
 | Arquivo | Descrição |
@@ -149,27 +171,17 @@ Níveis de log disponíveis:
 | `docs/SITES.md` | Detalhes de cada site suportado |
 | `docs/DEPENDENCIES.md` | Guia de dependências |
 
-### Guia de Início Rápido
+## Guia de Início Rápido
 
-```powershell
-# Verificar dependências
-.\setup.ps1
+### Ler guia rápido
 
-# Ou instalar tudo automaticamente
-.\setup.ps1 -AutoInstall
-
-# Ler guia rápido
-notepad .\QUICKSTART.md
-```
+- notepad .\QUICKSTART.md
 
 ## Arquivos do Projeto
 
 ```
 animesdl.ps1          → Script principal unificado
 animesdl.common.ps1   → Módulo comum reutilizável
-animesonlinecc.ps1    → Módulo legado AnimesOnlineCC
-animesdigital.ps1     → Módulo legado AnimesDigital
-tests/                → Testes unitários
 examples/             → Exemplos de uso
 docs/                 → Documentação técnica detalhada
 ```

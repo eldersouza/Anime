@@ -1,12 +1,3 @@
 node_modules/
 .env
 .DS_Store
-
-# Diretório do tema (criado dinamicamente pelo script, não deve ser versionado)
-*.Tema/
-*.mp4
-*.m3u8
-*.webp
-*.ts
-*.aria2
-*.log
