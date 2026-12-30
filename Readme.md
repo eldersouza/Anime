@@ -2,7 +2,7 @@
 
 Script PowerShell para download de episódios de animes de plataformas como **AnimesOnlineCC** e **AnimesDigital** com o intuito de fazer backup para assistir posteriormente para evitar que o site saia do ar e não seja possível assistir os animes desejados.
 
-## Pré-requisitos
+## 1. Pré-requisitos
 
 ### A) Obrigatórios:
 
@@ -17,9 +17,44 @@ Script PowerShell para download de episódios de animes de plataformas como **An
 
 - git
 
-## Instalação
+## 2. Instalação
 
-### A) Pré-requisitos
+### 2.1. Scripts
+
+#### 2.1.1. Através do Git
+
+```powershell
+# Clonar ou baixar o script
+git clone https://github.com/eldersouza/AnimesDL.git
+cd animesdl
+```
+> ⚠️ Se o Git não estiver instalado, então instale ele seguindo os passos indicados no Site Oficial: https://git-scm.com/install/windows.
+
+#### 2.1.2. Através do pacote de instalação
+
+- Baixar o repositório
+    1. Acesse a página do repositório no GitHub: [https://github.com/eldersouza/Anime](https://github.com/eldersouza/Anime).
+    2. Clique no botão verde **`<> Code`** (localizado acima da lista de arquivos).
+    3. No menu que abrir, clique em **`Download ZIP`**.
+    4. Aguarde o download do arquivo `Anime-main.zip` terminar (ele geralmente fica salvo na sua pasta **Downloads**).
+
+- Descompactar os arquivos
+    1. Abra o gerenciador de arquivos do seu sistema e vá até a pasta onde o arquivo foi salvo.
+    2. Localize o arquivo **`Anime-main.zip`**.
+    3. Extraia o conteúdo para o diretório desejado:
+        * **Windows:** Clique com o botão direito sobre o arquivo, selecione **Extrair Tudo...**, escolha a pasta de destino e clique em **Extrair**.
+        * **Linux / macOS:** Dê um duplo clique no arquivo ou clique com o botão direito e selecione **Extrair aqui** (ou **Extrair para...**).
+    4. Abra a pasta descompactada (`Anime-main`) para acessar os arquivos do projeto.
+
+- Desbloquear a execução dos scripts (**Windows**)
+
+    Para todos os scripts (***.ps1**), execute o passo abaixo:
+
+    1. Clicar com botão direito → Propriedades → Marcar a opção **Desbloquear** e clicar em **OK**
+
+
+
+### 2.2. Pré-requisitos 
 
 ```powershell
 # Verificar dependências
@@ -29,25 +64,19 @@ Script PowerShell para download de episódios de animes de plataformas como **An
 .\setup.ps1 -AutoInstall
 ```
 
-### B) Script animesdl.ps1
+## 3. Uso Básico
 
-```powershell
-# Clonar ou baixar o script
-git clone https://github.com/eldersouza/animesdl.git
-cd animesdl
-```
-
-## Uso Básico
+Uso básico do script animesdl.ps1:
 
 ```powershell
 # Sintaxe
 .\animesdl.ps1 -Anime "<nome>" -URL "<url>" -Season <número>
 
 # Exemplo: Download de Overgeared (Temporada 1)
-.\animesdl.ps1 -Anime "Overgeared" -URL "https://animesonlinecc.to/anime/overgeared" -Season 1
+.\animesdl.ps1 -Anime "Overgeared" -URL "https://animesonlinecc.to/anime/tempal-item-no-chikara/" -Season 1
 ```
 
-## Parâmetros
+## 4. Parâmetros
 
 | Parâmetro | Tipo | Padrão | Descrição |
 |-----------|------|--------|-----------|
@@ -64,9 +93,9 @@ cd animesdl
 | `-LogLevel` | enum | "None" | "None", "Info", "Debug" |
 | `-LogFile` | string | - | Arquivo para salvar logs (exige `-LogLevel Info` ou `Debug`) |
 
-## Exemplos de Uso
+## 5. Exemplos de Uso
 
-### AnimesOnlineCC (Download Direto MP4)
+### 5.1. AnimesOnlineCC (Download Direto MP4)
 
 ```powershell
 # Baixar todos os episódios de uma temporada
@@ -81,7 +110,7 @@ cd animesdl
 .\animesdl.ps1 -Anime "Solo Leveling" -URL "https://animesonlinecc.to/solo-leveling" -Season 1 -ParallelLimit 3 -LogLevel Debug
 ```
 
-### AnimesDigital (Streaming HLS/DASH)
+### 5.2. AnimesDigital (Streaming HLS/DASH)
 
 ```powershell
 # AnimesDigital requer FFmpeg para concatenação de segmentos
@@ -95,7 +124,7 @@ cd animesdl
 # => Temporada 2\S02E10.mp4 e Temporada 2\S02E11.mp4
 ```
 
-### Downloads Personalizados
+### 5.3. Downloads Personalizados
 
 ```powershell
 # Usar pasta de saída personalizada
@@ -105,9 +134,9 @@ cd animesdl
 .\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesonlinecc.to/my-hero-academia" -Season 1 -Episode 10 -DownloadEngine Aria2c
 ```
 
-## Estrutura de Pastas Gerada
+## 6. Estrutura de Pastas Gerada
 
-** AnimesOnlineCC ** (padrão, sem `-OutputDir`):
+### 6.1. **AnimesOnlineCC** (padrão, sem `-OutputDir`):
 
 ```
 <Anime>\
@@ -117,7 +146,7 @@ cd animesdl
     └── S01E03.mp4
 ```
 
-**AnimesDigital** (padrão, sem `-OutputDir`): 
+### 6.2. **AnimesDigital** (padrão, sem `-OutputDir`): 
 
 - `<Anime>\Temporada N\S{NN}E<Episódio>.mp4`, onde `N` é o valor de `-Season` (ou `1` quando `-Season All`). 
 
@@ -133,23 +162,23 @@ Ex.: Utilizando o parâmetro `-Season 2 -Episode 10..11`:
   - A busca/listagem de episódios no site ignora `-Season` (usa somente a URL).
   - Com `-OutputDir`, os arquivos são salvos diretamente na pasta informada.
 
-## Funcionalidades
+## 7. Funcionalidades
 
-### Auto-detecção de Site
+### 7.1. Auto-detecção de Site
 O script detecta automaticamente se a URL pertence a AnimesOnlineCC ou AnimesDigital.
 
-### Fallback automático
+### 7.2. Fallback automático
 Para AnimesDigital, o script tenta várias estratégias:
 1. Tenta baixar via Player FHD padrão
 2. Se falhar, usa fallback Player 2 (Blogger) automaticamente
 
-### Dependências Automáticas
+### 7.3. Dependências Automáticas
 O script detecta e instala automaticamente:
 - **aria2c** (via Chocolatey) - para downloads rápidos em AnimesOnlineCC
 - **FFmpeg** - para concatenação de segmentos em AnimesDigital
 - **curl.exe** - para requisições HTTP (já incluso no Windows)
 
-## Logs
+## 8. Logs
 
 ```powershell
 # Gerar log em arquivo
@@ -161,7 +190,7 @@ Níveis de log disponíveis:
 - `Info` - Progresso dos downloads e timestamps
 - `Debug` - URLs, headers, itags e detalhes técnicos
 
-## Documentação Adicional
+## 9. Documentação Adicional
 
 | Arquivo | Descrição |
 |---------|-------------|
@@ -171,13 +200,13 @@ Níveis de log disponíveis:
 | `docs/SITES.md` | Detalhes de cada site suportado |
 | `docs/DEPENDENCIES.md` | Guia de dependências |
 
-## Guia de Início Rápido
+## 10. Guia de Início Rápido
 
-### Ler guia rápido
+### 10.1. Ler guia rápido
 
 - notepad .\QUICKSTART.md
 
-## Arquivos do Projeto
+## 10.2. Arquivos do Projeto
 
 ```
 animesdl.ps1          → Script principal unificado
@@ -186,15 +215,15 @@ examples/             → Exemplos de uso
 docs/                 → Documentação técnica detalhada
 ```
 
-## Licença
+## 11. Licença
 
 MIT License
 
-## Contribuições
+## 12. Contribuições
 
 Abram issues para bugs ou solicitações de novos sites suportados.
 
-## Exemplos
+## 13. Exemplos
 
 Arquivos de exemplo na pasta `examples/`:
 
