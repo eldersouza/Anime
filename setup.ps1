@@ -120,6 +120,19 @@ function Test-FFmpegGyanDev {
     }
 }
 
+function Test-FFmpegChoco {
+    try {
+        $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -like "*chocolatey*") {
+            return $true
+        }
+        return $false
+    }
+    catch {
+        return $false
+    }
+}
+
 # ==============================================================================
 # Funções de instalação
 # ==============================================================================
@@ -339,6 +352,7 @@ Write-Host ""
 $results = @{
     'Chocolatey'       = $false
     'aria2c'           = $false
+    'FFmpeg'           = $false
     'FFmpeg-Choco'     = $false
     'FFmpeg-GyanDev'   = $false
     'curl.exe'         = $false
@@ -374,46 +388,59 @@ if (Test-Aria2c) {
 # FFmpeg
 if ($FFmpegGyanDev) {
     # Instalação via Gyan.dev (opcional, mutuamente exclusiva com Chocolatey)
-    if (Test-FFmpeg) {
-        Write-Host "[ERRO] FFmpeg já está disponível no PATH." -ForegroundColor Red
-        Write-Host "A instalação via Gyan.dev é mutuamente exclusiva com o FFmpeg via Chocolatey." -ForegroundColor Yellow
-    }
-    elseif (Test-FFmpegGyanDev) {
+    if (Test-FFmpegGyanDev) {
         $results['FFmpeg-GyanDev'] = $true
+        $results['FFmpeg'] = $true
         Write-Host "[OK] FFmpeg via Gyan.dev já está instalado em C:\ffmpeg\bin" -ForegroundColor Green
     }
+    elseif (Test-FFmpeg) {
+        # FFmpeg está no PATH, mas não via Gyan.dev
+        if (Test-FFmpegChoco) {
+            # É do Chocolatey → exclusão mútua, bloquear instalação via Gyan.dev
+            Write-Host "[ERRO] FFmpeg via Chocolatey já está instalado." -ForegroundColor Red
+            Write-Host "A instalação via Gyan.dev é mutuamente exclusiva com o FFmpeg via Chocolatey." -ForegroundColor Yellow
+        }
+        else {
+            # Instalação manual/outro método → considerar dependência resolvida
+            $results['FFmpeg'] = $true
+            Write-Host "[OK] FFmpeg está instalado (instalação manual/outro método)" -ForegroundColor Green
+        }
+    }
     else {
-        if (-not (Test-FFmpegGyanDev)) {
-            if ($AutoInstall) {
-                # Instala via Gyan.dev, ignorando a instalação via Chocolatey
-                if (-not (Install-FFmpegGyanDev)) {
-                    Write-Host "[FALTO] FFmpeg via Gyan.dev não foi instalado" -ForegroundColor Red
-                }
+        if ($AutoInstall) {
+            # Instala via Gyan.dev, ignorando a instalação via Chocolatey
+            if (-not (Install-FFmpegGyanDev)) {
+                Write-Host "[FALTO] FFmpeg via Gyan.dev não foi instalado" -ForegroundColor Red
             }
         }
     }
 }
 else {
     # Instalação via Chocolatey (padrão)
-    if (Test-FFmpeg) {
+    if (Test-FFmpegGyanDev) {
+        Write-Host "[OK] FFmpeg via Gyan.dev está instalado em C:\ffmpeg\bin" -ForegroundColor Green
+        $results['FFmpeg-GyanDev'] = $true
+        $results['FFmpeg'] = $true
+    }
+    elseif (Test-FFmpeg) {
         $results['FFmpeg-Choco'] = $true
+        $results['FFmpeg'] = $true
         Write-Host "[OK] FFmpeg está instalado" -ForegroundColor Green
     }
     else {
-        if (Test-FFmpegGyanDev) {
-            Write-Host "[OK] FFmpeg via Gyan.dev está instalado em C:\ffmpeg\bin" -ForegroundColor Green
-            $results['FFmpeg-GyanDev'] = $true
-        }
-        else {
-            Write-Host "[FALTO] FFmpeg não encontrado" -ForegroundColor Red
-            if ($AutoInstall -and $results['Chocolatey']) {
-                # Verificar exclusão mútua: se FFmpeg já existe via Gyan.dev, não instalar via Chocolatey
-                if (-not (Test-FFmpegGyanDev)) {
-                    $results['FFmpeg-Choco'] = Install-FFmpeg
+        Write-Host "[FALTO] FFmpeg não encontrado" -ForegroundColor Red
+        if ($AutoInstall -and $results['Chocolatey']) {
+            # Verificar exclusão mútua: se FFmpeg já existe via Gyan.dev, não instalar via Chocolatey
+            if (-not (Test-FFmpegGyanDev)) {
+                $results['FFmpeg-Choco'] = Install-FFmpeg
+                if ($results['FFmpeg-Choco']) {
+                    $results['FFmpeg'] = $true
                 }
-                else {
-                    Write-Host "[AVISO] FFmpeg via Gyan.dev já está instalado; pulando instalação via Chocolatey (mutuamente exclusivas)." -ForegroundColor Yellow
-                }
+            }
+            else {
+                Write-Host "[AVISO] FFmpeg via Gyan.dev já está instalado; pulando instalação via Chocolatey (mutuamente exclusivas)." -ForegroundColor Yellow
+                $results['FFmpeg-GyanDev'] = $true
+                $results['FFmpeg'] = $true
             }
         }
     }
@@ -447,8 +474,7 @@ Write-Host "  Resumo" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 
 # Definir lista de dependências baseada em parâmetros
-# FFmpeg é verificado via Chocolatey OU Gyan.dev
-$ffmpegInstalled = $results['FFmpeg-Choco'] -or $results['FFmpeg-GyanDev']
+# FFmpeg é verificado via chave genérica 'FFmpeg' (qualquer método)
 
 if ($InstallGit) {
     $required = @('Chocolatey', 'aria2c', 'curl.exe', 'Git')
@@ -458,8 +484,8 @@ if ($InstallGit) {
 
 $missing = $required | Where-Object { -not $results[$_] }
 
-# Verificar FFmpeg separadamente
-if (-not $ffmpegInstalled) {
+# Verificar FFmpeg separadamente (chave genérica)
+if (-not $results['FFmpeg']) {
     $missing += 'FFmpeg'
 }
 
@@ -468,7 +494,7 @@ if ($missing.Count -eq 0) {
     Write-Host ""
     Write-Host "O script animesdl.ps1 está pronto para uso." -ForegroundColor Yellow
     if ($InstallGit) {
-        Write-Host "Você pode clonar o repositório usando: git clone https://github.com/eldersouza/animesdl.git" -ForegroundColor Green
+        Write-Host "Você pode clonar o repositório usando: git clone https://github.com/eldersouza/AnimesDL.git" -ForegroundColor Green
     }
 } else {
     Write-Host "Dependências faltando: $($missing -join ', ')" -ForegroundColor Red
