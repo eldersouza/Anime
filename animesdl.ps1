@@ -351,14 +351,14 @@ function Resolve-Episodes {
     )
 
     $lista = @(Expand-EpisodeTokens -Entrada $Episode)
-    if ($lista.Count -eq 0) { return 0 }
+    if ($lista.Count -eq 0) { return @(0) }
 
     $temTodos = @($lista | Where-Object { $_ -eq 0 }).Count -gt 0
     $temEspecificos = @($lista | Where-Object { $_ -gt 0 }).Count -gt 0
     if ($temTodos -and $temEspecificos) {
         throw 'O valor 0 em -Episode significa "todos os episódios" e não pode ser combinado com números específicos.'
     }
-    if ($temTodos) { return 0 }
+    if ($temTodos) { return @(0) }
 
     return @($lista | Sort-Object -Unique)
 }
@@ -806,6 +806,7 @@ function Invoke-AnimesOnlineCcDownload {
                     [System.IO.Path]::GetFileNameWithoutExtension((Get-NomeArquivoEpisode -Season $numeroPrimeiraSeason -Episode $_))
                 })
             }
+            Write-Log -Level Debug -Message "Inexistentes: $($episodiosDesejados.Count) (nenhum episódio encontrado)"
             return [pscustomobject]@{
                 Total      = 1
                 Sucesso    = 0
@@ -1320,14 +1321,28 @@ function Invoke-AnimesDigitalDownload {
     }
 
     # Etapa 23: filtra pelo número real dos episódios ANTES de criar qualquer pasta
+    # Usa HashSet para comparação O(1) e evitar edge cases do operador -contains com arrays
     $ausentes = @()
     $desejados = @($Episode | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
     $nomesInexistentes = @()
     $inexistentes = 0
     if ($desejados.Count -gt 0) {
-        $disponiveis = @($Episodes | ForEach-Object { [int]$_.Episode })
-        $encontrados = @($desejados | Where-Object { $disponiveis -contains $_ })
-        $ausentes = @($desejados | Where-Object { $disponiveis -notcontains $_ })
+        $disponiveisSet = New-Object 'System.Collections.Generic.HashSet[int]'
+        foreach ($ep in $Episodes) { [void]$disponiveisSet.Add([int]$ep.Episode) }
+
+        $encontrados = @()
+        $ausentes = @()
+        foreach ($epNum in $desejados) {
+            if ($disponiveisSet.Contains($epNum)) {
+                $encontrados += $epNum
+            }
+            else {
+                $ausentes += $epNum
+            }
+        }
+        $encontrados = @($encontrados | Sort-Object -Unique)
+        $ausentes = @($ausentes | Sort-Object -Unique)
+
         if ($ausentes.Count -gt 0) {
             Write-Log -Level Warn -Message "AnimesDigital: episódio(s) $(Format-Episodes -Episode $ausentes) não encontrado(s) na URL informada ($UrlPrincipal); ignorando."
             # Novidade: episodes ausentes são contabilizados como Inexistentes, não como Falhas
@@ -1340,7 +1355,7 @@ function Invoke-AnimesDigitalDownload {
             Write-Log -Level Warn -Message "AnimesDigital: nenhum dos episódios solicitados ($(Format-Episodes -Episode $desejados)) foi encontrado na URL informada ($UrlPrincipal)."
             return [pscustomobject]@{ Total = 1; Sucesso = 0; Pulados = 0; Falhas = 0; Inexistentes = $desejados.Count; NomesInexistentes = $nomesInexistentes }
         }
-        $Episodes = @($Episodes | Where-Object { $encontrados -contains [int]$_.Episode } | Sort-Object Episode)
+        $Episodes = @($Episodes | Where-Object { $disponiveisSet.Contains([int]$_.Episode) } | Sort-Object Episode)
     }
 
     $destinoDir = if ([string]::IsNullOrWhiteSpace($OutputDir)) { $SeasonDir } else { $OutputDir }
