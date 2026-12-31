@@ -1003,10 +1003,13 @@ function Obter-Episodes-AnimesDigitalPagina {
 }
 
 # ==============================================================================
-# MÓDULO ANIMESDIGITAL — Descoberta de episódios com paginação (Etapas 14 e 28)
+# MÓDULO ANIMESDIGITAL — Descoberta de episódios com paginação (Etapas 14, 28 e 29)
 # ==============================================================================
 # Percorre a URL principal e as páginas seguintes (/page/2/, /page/3/, ...),
-# parando quando uma página não trouxer episódios ou ao atingir $MaxPaginas.
+# parando quando uma página não trouxer episódios, ao atingir $MaxPaginas ou quando
+# $ProcessarPagina retornar $true (todos os episódios solicitados foram processados).
+# $ProcessarPagina recebe ($episodiosPagina, $pagina, @ArgumentosCallback) e permite
+# baixar imediatamente os episódios da página, sem consultar páginas desnecessárias.
 # O intervalo entre requisições evita sobrecarregar o site.
 # Retorna objetos normalizados: { Url; Episode = [int]; NumeroSeason = 1 }.
 function Obter-Episodes {
@@ -1016,7 +1019,11 @@ function Obter-Episodes {
 
         [int]$MaxPaginas = 20,
 
-        [int]$IntervaloSegundos = 5
+        [int]$IntervaloSegundos = 5,
+
+        [scriptblock]$ProcessarPagina = $null,
+
+        [object[]]$ArgumentosCallback = @()
     )
 
     try {
@@ -1025,6 +1032,9 @@ function Obter-Episodes {
         $urlBase = $UrlPrincipal.TrimEnd('/')
 
         for ($pagina = 1; $pagina -le $MaxPaginas; $pagina++) {
+            if ($pagina -gt 1) {
+                Start-Sleep -Seconds $IntervaloSegundos
+            }
             $urlPagina = if ($pagina -eq 1) { $UrlPrincipal } else { "$urlBase/page/$pagina/" }
             Write-Log -Level Debug -Message "AnimesDigital: acessando página $pagina : $urlPagina"
 
@@ -1051,8 +1061,12 @@ function Obter-Episodes {
             $todasPaginas += $episodiosPagina
             Write-Log -Level Info -Message "AnimesDigital: página $pagina — $($episodiosPagina.Count) episódio(s) encontrado(s)."
 
-            if ($pagina -lt $MaxPaginas) {
-                Start-Sleep -Seconds $IntervaloSegundos
+            if ($null -ne $ProcessarPagina) {
+                $concluir = [bool](& $ProcessarPagina $episodiosPagina $pagina @ArgumentosCallback)
+                if ($concluir) {
+                    Write-Log -Level Info -Message "AnimesDigital: todos os episódios solicitados foram processados na página $pagina; encerrando paginação."
+                    break
+                }
             }
         }
 
@@ -1072,7 +1086,12 @@ function Obter-Episodes {
             return @()
         }
 
-        Write-Log -Level Info -Message "AnimesDigital: $($Episodes.Count) episódio(s) descoberto(s) no total."
+        if ($null -eq $ProcessarPagina) {
+            Write-Log -Level Info -Message "AnimesDigital: $($Episodes.Count) episódio(s) descoberto(s) no total."
+        }
+        else {
+            Write-Log -Level Info -Message "AnimesDigital: $($Episodes.Count) episódio(s) verificados nas páginas consultadas."
+        }
         return $Episodes
     }
     catch {
@@ -1342,6 +1361,72 @@ function Invoke-AnimesDigitalBlogspotFallback {
 # -> Processar-M3u8 (motor Segments). NÃO usa Invoke-Aria2cDownload.
 # -KeepTempDir: padrão $true mantém <SxxExx>-TEMP; $false remove ao final (por episódio,
 # dentro de Processar-M3u8; sem cleanup global de -TEMP neste fluxo).
+
+# Baixa (ou pula) um único episódio do AnimesDigital e devolve o resultado:
+# 'Pulado', 'Sucesso' ou 'Falha'. Compartilhado pela descoberta completa e pela
+# descoberta página a página com parada antecipada (Etapa 29).
+function Invoke-AnimesDigitalEpisodeDownload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$ItemEpisode,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OutputPath,
+
+        [Parameter(Mandatory = $true)]
+        [int]$NumeroEpisode,
+
+        [int]$Indice = 1,
+
+        [int]$TotalEpisodios = 1,
+
+        [int]$ParallelLimit = 5,
+
+        [bool]$KeepTempDir = $true,
+
+        [int]$ChunkSize = 1048576
+    )
+
+    $episodeName = $ItemEpisode.Url.TrimEnd('/').Split('/')[-1]
+    Write-Log -Level Info -Message "  Episódio $NumeroEpisode ($Indice/$TotalEpisodios): $episodeName"
+
+    if (Test-ArquivoEpisodeValido -CaminhoArquivo $OutputPath) {
+        Write-Log -Level Info -Message '    Arquivo já existe, pulando...'
+        return 'Pulado'
+    }
+
+    $ok = $false
+    $videoUrl = Obter-VideoM3u8 -EpisodePageUrl $ItemEpisode.Url
+    if ($videoUrl -eq 'manual' -or [string]::IsNullOrWhiteSpace($videoUrl)) {
+        Write-Log -Level Debug -Message '    Playlist m3u8 não disponível; tentando Player 2 (Blogspot/Blogger).'
+    }
+    else {
+        # Integração: Obter-VideoM3u8 -> Processar-M3u8 (motor Segments)
+        # KeepTempDir/ParallelLimit/referer propagados explicitamente; sem aria2c.
+        $ok = Processar-M3u8 -M3u8Url $videoUrl -OutputPath $OutputPath `
+            -Headers (Get-Headers-AnimesDigital-Cdn) `
+            -RefererUrl $ItemEpisode.Url `
+            -ParallelLimit $ParallelLimit `
+            -KeepTempDir $KeepTempDir `
+            -PreferirWebClient
+    }
+
+    # Fallback (Etapa 20): Player 2 (Blogspot/Blogger) quando o Player FHD falhar
+    if (-not $ok) {
+        $ok = Invoke-AnimesDigitalBlogspotFallback -EpisodePageUrl $ItemEpisode.Url `
+            -OutputPath $OutputPath -Episode $NumeroEpisode `
+            -ParallelLimit $ParallelLimit -ChunkSize $ChunkSize
+    }
+
+    if ($ok) {
+        Write-Log -Level Info -Message '    Download concluído.'
+        return 'Sucesso'
+    }
+
+    Write-Log -Level Info -Message "    Falha ao processar episódio $NumeroEpisode."
+    return 'Falha'
+}
+
 function Invoke-AnimesDigitalDownload {
     param(
         [Parameter(Mandatory = $true)]
@@ -1366,143 +1451,143 @@ function Invoke-AnimesDigitalDownload {
         [int]$Season = 1 # Usado apenas para nomeação/pasta (a busca no site ignora a Season)
     )
 
-    $Episodes = @(Obter-Episodes -UrlPrincipal $UrlPrincipal)
-    if ($Episodes.Count -eq 0) {
-        throw "Nenhum episódio encontrado na URL informada ($UrlPrincipal). Verifique o link."
+    $desejados = @($Episode | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+    $destinoDir = if ([string]::IsNullOrWhiteSpace($OutputDir)) { $SeasonDir } else { $OutputDir }
+
+    # Estado mutável compartilhado entre o callback de paginação e o fluxo completo
+    $estado = @{
+        AnimeDir          = $AnimeDir
+        DestinoDir        = $destinoDir
+        OutputDir         = $OutputDir
+        OutputFile        = $OutputFile
+        Season            = $Season
+        ParallelLimit     = $ParallelLimit
+        KeepTempDir       = $KeepTempDir
+        ChunkSize         = $ChunkSize
+        TotalDesejados    = $desejados.Count
+        Total             = 0
+        Sucesso           = 0
+        Pulados           = 0
+        Falhas            = 0
+        NomesFalhas       = @()
+        DiretoriosCriados = $false
     }
 
-    # Etapa 23: filtra pelo número real dos episódios ANTES de criar qualquer pasta
-    # Usa HashSet para comparação O(1) e evitar edge cases do operador -contains com arrays
-    $ausentes = @()
-    $desejados = @($Episode | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
-    $nomesInexistentes = @()
-    $inexistentes = 0
-    if ($desejados.Count -gt 0) {
-        $disponiveisSet = New-Object 'System.Collections.Generic.HashSet[int]'
-        foreach ($ep in $Episodes) { [void]$disponiveisSet.Add([int]$ep.Episode) }
+    # Processa um episódio encontrado (cria pastas sob demanda e contabiliza o resultado)
+    $processarItem = {
+        param($item, $indice, $totalItens, $estadoLocal)
 
-        $encontrados = @()
-        $ausentes = @()
-        foreach ($epNum in $desejados) {
-            if ($disponiveisSet.Contains($epNum)) {
-                $encontrados += $epNum
+        if (-not $estadoLocal.DiretoriosCriados) {
+            if ([string]::IsNullOrWhiteSpace($estadoLocal.OutputDir)) {
+                [void](Criar-Diretorio -Caminho $estadoLocal.AnimeDir)
             }
-            else {
-                $ausentes += $epNum
+            [void](Criar-Diretorio -Caminho $estadoLocal.DestinoDir)
+            $estadoLocal.DiretoriosCriados = $true
+        }
+
+        $numeroEpisode = [int]$item.Episode
+        if ($numeroEpisode -lt 1) { $numeroEpisode = $indice }
+
+        $outputPath = if (-not [string]::IsNullOrWhiteSpace($estadoLocal.OutputFile)) {
+            # Etapa 22: usa nome de arquivo customizado quando informado
+            Join-Path $estadoLocal.DestinoDir $estadoLocal.OutputFile
+        } else {
+            Get-CaminhoEpisodeAnimesDigital -SeasonDir $estadoLocal.DestinoDir -Episode $numeroEpisode -Season $estadoLocal.Season
+        }
+
+        $estadoLocal.Total++
+        $status = Invoke-AnimesDigitalEpisodeDownload -ItemEpisode $item -OutputPath $outputPath `
+            -NumeroEpisode $numeroEpisode -Indice $indice -TotalEpisodios $totalItens `
+            -ParallelLimit $estadoLocal.ParallelLimit -KeepTempDir $estadoLocal.KeepTempDir `
+            -ChunkSize $estadoLocal.ChunkSize
+
+        switch ($status) {
+            'Pulado'  { $estadoLocal.Pulados++; $estadoLocal.Sucesso++ }
+            'Sucesso' { $estadoLocal.Sucesso++ }
+            'Falha'   {
+                $estadoLocal.Falhas++
+                $estadoLocal.NomesFalhas += [System.IO.Path]::GetFileNameWithoutExtension($outputPath)
             }
         }
-        $encontrados = @($encontrados | Sort-Object -Unique)
-        $ausentes = @($ausentes | Sort-Object -Unique)
+    }
 
+    $nomesInexistentes = @()
+    $inexistentes = 0
+
+    if ($desejados.Count -gt 0) {
+        # Etapa 29: com episódios específicos, processa cada página assim que é lida e
+        # encerra a paginação logo que todos os episódios desejados forem encontrados.
+        $pendentes = New-Object 'System.Collections.Generic.HashSet[int]'
+        foreach ($epNum in $desejados) { [void]$pendentes.Add([int]$epNum) }
+
+        $processarPagina = {
+            param($episodiosPagina, $pagina, $pendentesSet, $estadoLocal, $processarItemLocal)
+
+            $vistosNaPagina = New-Object 'System.Collections.Generic.HashSet[int]'
+            $encontrados = @()
+            foreach ($item in $episodiosPagina) {
+                $num = [int]$item.Episode
+                if ($pendentesSet.Contains($num) -and $vistosNaPagina.Add($num)) {
+                    $encontrados += $item
+                }
+            }
+            $encontrados = @($encontrados | Sort-Object Episode)
+            foreach ($item in $encontrados) {
+                $num = [int]$item.Episode
+                & $processarItemLocal $item ($estadoLocal.Total + 1) $estadoLocal.TotalDesejados $estadoLocal
+                [void]$pendentesSet.Remove($num)
+            }
+            return ($pendentesSet.Count -eq 0)
+        }
+
+        $coletados = @(Obter-Episodes -UrlPrincipal $UrlPrincipal `
+            -ProcessarPagina $processarPagina `
+            -ArgumentosCallback @($pendentes, $estado, $processarItem))
+        if ($coletados.Count -eq 0) {
+            throw "Nenhum episódio encontrado na URL informada ($UrlPrincipal). Verifique o link."
+        }
+
+        # Episódios que não apareceram nas páginas consultadas são contabilizados como Inexistentes
+        $ausentes = @($pendentes | Sort-Object)
         if ($ausentes.Count -gt 0) {
             Write-Log -Level Warn -Message "AnimesDigital: episódio(s) $(Format-Episodes -Episode $ausentes) não encontrado(s) na URL informada ($UrlPrincipal); ignorando."
-            # Novidade: episodes ausentes são contabilizados como Inexistentes, não como Falhas
             foreach ($ep in $ausentes) {
                 $nomesInexistentes += [System.IO.Path]::GetFileNameWithoutExtension((Get-CaminhoEpisodeAnimesDigital -SeasonDir $SeasonDir -Episode ([int]$ep) -Season $Season))
             }
             $inexistentes += $ausentes.Count
+            $estado.Total += $ausentes.Count
         }
-        if ($encontrados.Count -eq 0) {
+        if ($ausentes.Count -eq $desejados.Count) {
             Write-Log -Level Warn -Message "AnimesDigital: nenhum dos episódios solicitados ($(Format-Episodes -Episode $desejados)) foi encontrado na URL informada ($UrlPrincipal)."
-            return [pscustomobject]@{ Total = 1; Sucesso = 0; Pulados = 0; Falhas = 0; Inexistentes = $desejados.Count; NomesInexistentes = $nomesInexistentes }
         }
-        # Filtra estritamente pelos episódios solicitados que foram encontrados
-        $encontradosSet = New-Object 'System.Collections.Generic.HashSet[int]'
-        foreach ($epNum in $encontrados) { [void]$encontradosSet.Add([int]$epNum) }
-        $Episodes = @($Episodes | Where-Object { $encontradosSet.Contains([int]$_.Episode) } | Sort-Object Episode)
     }
-
-    $destinoDir = if ([string]::IsNullOrWhiteSpace($OutputDir)) { $SeasonDir } else { $OutputDir }
-    if ([string]::IsNullOrWhiteSpace($OutputDir)) {
-        [void](Criar-Diretorio -Caminho $AnimeDir)
-    }
-    [void](Criar-Diretorio -Caminho $destinoDir)
-
-    $total = 0
-    $sucesso = 0
-    $pulados = 0
-    $falha = 0
-    $nomesFalhas = @()
-
-    # Episódios inexistentes já foram contabilizados acima
-    if ($ausentes.Count -gt 0) {
-        $total += $ausentes.Count
-    }
-
-    $idx = 0
-    foreach ($itemEpisode in $Episodes) {
-        $idx++
-        $numeroEpisode = [int]$itemEpisode.Episode
-        if ($numeroEpisode -lt 1) { $numeroEpisode = $idx }
-
-        $outputPath = if (-not [string]::IsNullOrWhiteSpace($OutputFile)) {
-            # Etapa 22: usa nome de arquivo customizado quando informado
-            Join-Path $destinoDir $OutputFile
-        } else {
-            Get-CaminhoEpisodeAnimesDigital -SeasonDir $destinoDir -Episode $numeroEpisode -Season $Season
-        }
-        $episodeName = $itemEpisode.Url.TrimEnd('/').Split('/')[-1]
-
-        Write-Log -Level Info -Message "  Episódio $numeroEpisode ($idx/$($Episodes.Count)): $episodeName"
-
-        if (Test-ArquivoEpisodeValido -CaminhoArquivo $outputPath) {
-            Write-Log -Level Info -Message '    Arquivo já existe, pulando...'
-            $pulados++
-            $sucesso++
-            $total++
-            continue
+    else {
+        # -Episode 0 (padrão): descoberta completa e download de todos os episódios
+        $Episodes = @(Obter-Episodes -UrlPrincipal $UrlPrincipal)
+        if ($Episodes.Count -eq 0) {
+            throw "Nenhum episódio encontrado na URL informada ($UrlPrincipal). Verifique o link."
         }
 
-        $total++
-
-        $ok = $false
-        $videoUrl = Obter-VideoM3u8 -EpisodePageUrl $itemEpisode.Url
-        if ($videoUrl -eq 'manual' -or [string]::IsNullOrWhiteSpace($videoUrl)) {
-            Write-Log -Level Debug -Message '    Playlist m3u8 não disponível; tentando Player 2 (Blogspot/Blogger).'
-        }
-        else {
-            # Integração: Obter-VideoM3u8 -> Processar-M3u8 (motor Segments)
-            # KeepTempDir/ParallelLimit/referer propagados explicitamente; sem aria2c.
-            $ok = Processar-M3u8 -M3u8Url $videoUrl -OutputPath $outputPath `
-                -Headers (Get-Headers-AnimesDigital-Cdn) `
-                -RefererUrl $itemEpisode.Url `
-                -ParallelLimit $ParallelLimit `
-                -KeepTempDir $KeepTempDir `
-                -PreferirWebClient
-        }
-
-        # Fallback (Etapa 20): Player 2 (Blogspot/Blogger) quando o Player FHD falhar
-        if (-not $ok) {
-            $ok = Invoke-AnimesDigitalBlogspotFallback -EpisodePageUrl $itemEpisode.Url `
-                -OutputPath $outputPath -Episode $numeroEpisode `
-                -ParallelLimit $ParallelLimit -ChunkSize $ChunkSize
-        }
-
-        if ($ok) {
-            $sucesso++
-            Write-Log -Level Info -Message '    Download concluído.'
-        }
-        else {
-            $falha++
-            $nomeSemExt = [System.IO.Path]::GetFileNameWithoutExtension($outputPath)
-            $nomesFalhas += $nomeSemExt
-            Write-Log -Level Info -Message "    Falha ao processar episódio $numeroEpisode."
+        $idx = 0
+        foreach ($itemEpisode in $Episodes) {
+            $idx++
+            & $processarItem $itemEpisode $idx $Episodes.Count $estado
         }
     }
 
     # Regra -KeepTempDir (MEMORY.md): por padrão mantém <SxxExx>-TEMP.
     # Remove-PastasTemporarias só remove quando KeepTempDir=$false E FluxoComSegmentos.
-    Remove-PastasTemporarias -Diretorio $destinoDir -KeepTempDir $KeepTempDir -FluxoComSegmentos
+    Remove-PastasTemporarias -Diretorio $estado.DestinoDir -KeepTempDir $KeepTempDir -FluxoComSegmentos
 
     # Formatar listas para exibição
-    $nomesFalhasUnicos = $nomesFalhas | Sort-Object -Unique
+    $nomesFalhasUnicos = $estado.NomesFalhas | Sort-Object -Unique
     $nomesInexistentesUnicos = $nomesInexistentes | Sort-Object -Unique
 
     return [pscustomobject]@{
-        Total   = $total
-        Sucesso = $sucesso
-        Pulados = $pulados
-        Falhas  = $falha
+        Total   = $estado.Total
+        Sucesso = $estado.Sucesso
+        Pulados = $estado.Pulados
+        Falhas  = $estado.Falhas
         Inexistentes = $inexistentes
         NomesFalhas = $nomesFalhasUnicos
         NomesInexistentes = $nomesInexistentesUnicos

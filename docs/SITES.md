@@ -118,7 +118,7 @@ Quando não há playlist m3u8 disponível:
 - AnimesDigital não diferencia temporadas na página: a **busca/listagem de episódios ignora `-Season`** (usa apenas a URL informada)
 - `-Season` é usado exclusivamente para **pasta e nomeação dos arquivos**: inteiro positivo `N` → `<Anime>\Temporada N\S{N:D2}E{Episode:D2}.mp4`; `-Season All` → fallback para `1` (com aviso), gravando em `<Anime>\Temporada 1\S01E{Episode:D2}.mp4`
 - Exemplo: `-Season 2 -Episode 10..11` → `Temporada 2\S02E10.mp4` e `Temporada 2\S02E11.mp4` (ou direto na pasta exata de `-OutputDir`, mantendo os nomes `S02E...`)
-- `-Episode`: `0` (padrão) baixa todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (`1..3`, `"1..3"`) filtra pelo **número real do episódio** antes de criar pastas. Duplicados são removidos e ordenados; ausentes geram aviso e são contabilizados como falha; se nenhum existir, nenhuma pasta é criada
+- `-Episode`: `0` (padrão) baixa todos (descobre todas as páginas); `N`, `N,M,...` ou faixa inclusiva `A..B` (`1..3`, `"1..3"`) filtra pelo **número real do episódio** e baixa imediatamente os episódios encontrados em cada página, encerrando a paginação assim que todos os solicitados forem processados (sem consultar páginas restantes). Duplicados são removidos e ordenados; ausentes geram aviso e são contabilizados como `Inexistentes`; se nenhum existir, nenhuma pasta é criada
 - A pasta `<NomeBaseDoEpisode>-TEMP` segue `MEMORY.md` e `-KeepTempDir` (padrão `$true`: mantém)
 
 ---
