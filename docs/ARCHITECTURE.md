@@ -166,7 +166,7 @@ Quando o Player FHD falha:
 
 | Nível | Console | Arquivo | Uso |
 |-------|---------|---------|-----|
-| None | Fatal + resumo | - | Execução normal |
+| None | Nome do arquivo (`Progress`) + Fatal (erros de processos externos) + resumo | - | Execução normal (saída de FFmpeg/aria2c suprimida) |
 | Info | Progresso | ✓ | Debug geral |
 | Debug | Detalhado | ✓ | Desenvolvimento |
 

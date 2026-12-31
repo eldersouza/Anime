@@ -186,8 +186,8 @@ O script detecta e instala automaticamente:
 ```
 
 Níveis de log disponíveis:
-- `None` - Apenas erros e resumo final
-- `Info` - Progresso dos downloads e timestamps
+- `None` (padrão) - Nome do arquivo de cada episódio, erros fatais (incluindo erros do FFmpeg/aria2c) e resumo final; saída normal do FFmpeg/aria2c suprimida
+- `Info` - Tudo o anterior + progresso dos downloads (incluindo saída ao vivo do FFmpeg/aria2c)
 - `Debug` - URLs, headers, itags e detalhes técnicos
 
 ## 9. Documentação Adicional

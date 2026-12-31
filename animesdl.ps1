@@ -878,6 +878,7 @@ function Invoke-AnimesOnlineCcDownload {
             $caminhoArquivo = Join-Path $SeasonDir $nomeArquivo
             $urlEpisode = $Episodes[$idx - 1]
 
+            Write-Log -Level Progress -Message $nomeArquivo
             Write-Log -Level Info -Message "  episódio $idx/$qtdEpisodes - $nomeArquivo"
 
             if (Test-ArquivoEpisodeValido -CaminhoArquivo $caminhoArquivo) {
@@ -1388,6 +1389,7 @@ function Invoke-AnimesDigitalEpisodeDownload {
     )
 
     $episodeName = $ItemEpisode.Url.TrimEnd('/').Split('/')[-1]
+    Write-Log -Level Progress -Message ([System.IO.Path]::GetFileName($OutputPath))
     Write-Log -Level Info -Message "  Episódio $NumeroEpisode ($Indice/$TotalEpisodios): $episodeName"
 
     if (Test-ArquivoEpisodeValido -CaminhoArquivo $OutputPath) {
@@ -1614,7 +1616,8 @@ function Invoke-AnimesDigitalDownload {
 #      vídeos via -Episode, iframe base64-encapsulado ou token blogger.com/video.g;
 #      devolve { Tipo='Direct'; Url; Itag; Qualidade })
 #    - HTTP/headers: New-HeaderSet, Get-CurlHeaderArgs, Invoke-CurlToTempFile, perfis
-#    - Logging: Write-Log (Fatal/Summary sempre visíveis; Info/Debug conforme -LogLevel)
+#    - Logging: Write-Log (Progress/Fatal/Summary sempre visíveis; Info/Debug conforme -LogLevel)
+#      e Invoke-ProcessoExterno (saída de FFmpeg/aria2c suprimida em None, exibida ao vivo em Info/Debug)
 # 3) Registre o site:
 #    - host em Resolve-Site (auto-detecção por URL);
 #    - nome em [ValidateSet] de -Site e nos [ValidateSet] das funções Resolve-*;

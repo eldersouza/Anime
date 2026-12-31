@@ -206,7 +206,8 @@ function Initialize-Log {
 }
 
 # Registra mensagens conforme -LogLevel e -LogFile:
-#   Fatal   : sempre na console (Write-Host) — erros fatais
+#   Progress: sempre na console (Write-Host) — nome do arquivo do episódio em processamento
+#   Fatal   : sempre na console (Write-Host) — erros fatais e falhas de processos externos
 #   Summary : sempre na console (Write-Host) — resumo final
 #   Info    : console em Info/Debug — andamento dos downloads
 #   Debug/Warn/Error : console somente em Debug — URLs, headers, qualidades,
@@ -215,7 +216,7 @@ function Initialize-Log {
 function Write-Log {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('Fatal', 'Summary', 'Info', 'Debug', 'Warn', 'Error')]
+        [ValidateSet('Progress', 'Fatal', 'Summary', 'Info', 'Debug', 'Warn', 'Error')]
         [string]$Level,
 
         [Parameter(Mandatory = $true)]
@@ -228,6 +229,7 @@ function Write-Log {
 
     $exibirConsole = $false
     switch ($Level) {
+        'Progress'{ $exibirConsole = $true }
         'Fatal'   { $exibirConsole = $true }
         'Summary' { $exibirConsole = $true }
         'Info'    { $exibirConsole = ($nivelAtual -eq 'Info' -or $nivelAtual -eq 'Debug') }
@@ -237,6 +239,7 @@ function Write-Log {
     }
 
     $corPadrao = switch ($Level) {
+        'Progress'{ [ConsoleColor]::White }
         'Fatal'   { [ConsoleColor]::Red }
         'Summary' { [ConsoleColor]::Yellow }
         'Info'    { [ConsoleColor]::White }
@@ -546,6 +549,57 @@ function ConvertFrom-HtmlEntities {
 # FUNÇÕES COMUNS — Etapa 8: download direto genérico via aria2c (+ fallback)
 # ==============================================================================
 
+# Executa um processo externo (aria2c/FFmpeg), controlando a saída conforme -LogLevel:
+#   - None : captura stdout/stderr sem exibi-los na tela; somente em caso de
+#            falha (ExitCode <> 0) exibe a saída capturada via Write-Log Fatal.
+#   - Info/Debug: mantém a saída ao vivo no console (Start-Process -NoNewWindow),
+#            preservando o comportamento tradicional.
+# Retorna um objeto com ExitCode (compatível com o uso de $process.ExitCode).
+function Invoke-ProcessoExterno {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+
+        [Parameter(Mandatory = $true)]
+        [string[]]$ArgumentList
+    )
+
+    if ($script:AnimesDlLogLevel -ne 'None') {
+        return Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -NoNewWindow -Wait -PassThru
+    }
+
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = ($ArgumentList -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+
+    $processo = New-Object System.Diagnostics.Process
+    $processo.StartInfo = $psi
+    [void]$processo.Start()
+
+    # Leitura assíncrona dos dois fluxos evita deadlock quando um buffer enche
+    $tarefaStdout = $processo.StandardOutput.ReadToEndAsync()
+    $tarefaStderr = $processo.StandardError.ReadToEndAsync()
+    $processo.WaitForExit()
+
+    $stdout = $tarefaStdout.GetAwaiter().GetResult()
+    $stderr = $tarefaStderr.GetAwaiter().GetResult()
+    $codigoSaida = $processo.ExitCode
+    $processo.Dispose()
+
+    if ($codigoSaida -ne 0) {
+        $saida = @($stdout.Trim(), $stderr.Trim()) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        if ($saida.Count -gt 0) {
+            Write-Log -Level Fatal -Message ($saida -join "`r`n")
+        }
+    }
+
+    return [pscustomobject]@{ ExitCode = $codigoSaida }
+}
+
 # Download direto multi-threaded com aria2c, independente de site.
 # Headers são passados como --header="Nome: Valor"; -Connections vem de
 # $ConnectionsPerServer (que por sua vez reflete -parallelLimit).
@@ -610,17 +664,17 @@ function Invoke-Aria2cDownload {
         $arguments += $Url
 
         Write-Log -Level Debug -Message "aria2c: $Url -> $OutputPath (conexões/splits: $conexoesAria2)"
-        $process = Start-Process -FilePath $aria2cPath -ArgumentList $arguments -NoNewWindow -Wait -PassThru
+        $process = Invoke-ProcessoExterno -FilePath $aria2cPath -ArgumentList $arguments
 
         if ($process.ExitCode -eq 0 -and (Test-ArquivoEpisodeValido -CaminhoArquivo $OutputPath)) {
             return $true
         }
 
-        Write-Log -Level Error -Message "Falha no download aria2c de $Url (código: $($process.ExitCode))"
+        Write-Log -Level Fatal -Message "Falha no download aria2c de $Url (código: $($process.ExitCode))"
         return $false
     }
     catch {
-        Write-Log -Level Error -Message "Erro no download aria2c de $Url : $_"
+        Write-Log -Level Fatal -Message "Erro no download aria2c de $Url : $_"
         return $false
     }
 }
@@ -761,17 +815,17 @@ function Invoke-FfmpegConcat {
         $ffmpegArgs += @('-y', "`"$OutputPath`"")
 
         Write-Log -Level Debug -Message "ffmpeg: $($ffmpegArgs -join ' ')"
-        $process = Start-Process -FilePath 'ffmpeg' -ArgumentList $ffmpegArgs -NoNewWindow -Wait -PassThru
+        $process = Invoke-ProcessoExterno -FilePath 'ffmpeg' -ArgumentList $ffmpegArgs
 
         if ($process.ExitCode -eq 0 -and (Test-ArquivoEpisodeValido -CaminhoArquivo $OutputPath)) {
             return $true
         }
 
-        Write-Log -Level Error -Message "Falha ao converter/concatenar com FFmpeg (código: $($process.ExitCode)) -> $OutputPath"
+        Write-Log -Level Fatal -Message "Falha ao converter/concatenar com FFmpeg (código: $($process.ExitCode)) -> $OutputPath"
         return $false
     }
     catch {
-        Write-Log -Level Error -Message "Erro na concatenação com FFmpeg: $_"
+        Write-Log -Level Fatal -Message "Erro na concatenação com FFmpeg: $_"
         return $false
     }
     finally {
