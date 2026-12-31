@@ -65,9 +65,10 @@ Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
 ### Como Funciona
 
 1. **Descoberta de Episódios**
-   - Acesa a URL principal
-   - Faz parsing dos links `/video/a/<id>/`
-   - Extrai número real do episódio via regex
+   - Acessa a URL principal e segue paginação sequencial `/page/N/` (até 20 páginas, 5 s entre requisições), encerrando quando uma página não retornar episódios
+   - Faz parsing dos links `/video/a/<id>/` (incluindo IDs alfanuméricos)
+   - Extrai número real do episódio via `title_anime` / `alt|title` / `episode_list_episodes_num` (com fallback por ordem invertida)
+   - Deduplica por URL e ordena pelo número do episódio; o progresso da paginação é exibido com `-LogLevel Info` ou `Debug`
 
 2. **Extração da Playlist**
    - Acessa página do episódio

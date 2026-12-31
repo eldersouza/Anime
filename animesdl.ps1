@@ -938,90 +938,141 @@ function Invoke-AnimesOnlineCcDownload {
 }
 
 # ==============================================================================
-# MÓDULO ANIMESDIGITAL — Descoberta de episódios (Etapa 14)
+# MÓDULO ANIMESDIGITAL — Parsing de uma página de listagem (Etapas 14 e 28)
 # ==============================================================================
-# Descobre episódios na página principal, preservando a lógica do animesdigital.ps1:
+# Extrai episódios do HTML de uma única página de listagem (principal ou /page/N/),
+# preservando a lógica do animesdigital.ps1:
 #   - blockRegex de /video/a/<id>/ (IDs numéricos ou alfanuméricos, barra final opcional);
 #   - numberRegexes para ler o número real do HTML (a direção dos IDs varia);
-#   - fallback pela ordem de aparição invertida quando o número não estiver visível;
-#   - remoção de duplicados por URL e ordenação por Episode.
+#   - fallback pela ordem de aparição invertida quando o número não estiver visível.
+# Retorna objetos normalizados: { Url; Episode = [int]; NumeroSeason = 1 }.
+function Obter-Episodes-AnimesDigitalPagina {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Html
+    )
+
+    $Episodes = @()
+    # IDs de episódio podem ser alfanuméricos (ex.: 139082ds, 1a3c9c4c5v4, 134754z001n)
+    # e o último episódio pode vir sem barra final na URL.
+    $blockRegex = '<a[^>]*href="(https://animesdigital\.org/video/a/([A-Za-z0-9]+)/?)"[^>]*>.*?</a>'
+    $numberRegexes = @(
+        '(?is)episode_list_episodes_num[^>]*>\s*(\d+)\s*<',
+        '(?is)<div[^>]*class="[^"]*title_anime[^"]*"[^>]*>[^<]*?(\d+)\s*</div>',
+        '(?is)(?:alt|title)="[^"]*Epis.{0,12}?(\d+)\s*"'
+    )
+
+    $epBlocks = @([regex]::Matches($Html, $blockRegex, [System.Text.RegularExpressions.RegexOptions]::Singleline))
+    foreach ($block in $epBlocks) {
+        # Normaliza a barra final para manter a mesma URL canônica em todo o fluxo
+        $url = $block.Groups[1].Value.TrimEnd('/') + '/'
+        $numeroEpisode = 0
+
+        foreach ($pattern in $numberRegexes) {
+            $numberMatch = [regex]::Match($block.Value, $pattern)
+            if ($numberMatch.Success) {
+                $numeroEpisode = [int]$numberMatch.Groups[1].Value
+                break
+            }
+        }
+
+        if ($numeroEpisode -lt 1) { continue }
+
+        $Episodes += [pscustomobject]@{
+            Url           = $url
+            Episode       = $numeroEpisode
+            NumeroSeason  = 1
+        }
+    }
+
+    # Fallback: se o HTML não trouxer o número visível, usar a ordem de aparição
+    # invertida (o site lista os episódios do mais novo para o mais antigo).
+    if ($Episodes.Count -eq 0) {
+        $episodeFallback = 1
+        for ($i = $epBlocks.Count - 1; $i -ge 0; $i--) {
+            $Episodes += [pscustomobject]@{
+                Url           = $epBlocks[$i].Groups[1].Value.TrimEnd('/') + '/'
+                Episode       = $episodeFallback
+                NumeroSeason  = 1
+            }
+            $episodeFallback++
+        }
+    }
+
+    return $Episodes
+}
+
+# ==============================================================================
+# MÓDULO ANIMESDIGITAL — Descoberta de episódios com paginação (Etapas 14 e 28)
+# ==============================================================================
+# Percorre a URL principal e as páginas seguintes (/page/2/, /page/3/, ...),
+# parando quando uma página não trouxer episódios ou ao atingir $MaxPaginas.
+# O intervalo entre requisições evita sobrecarregar o site.
 # Retorna objetos normalizados: { Url; Episode = [int]; NumeroSeason = 1 }.
 function Obter-Episodes {
     param(
         [Parameter(Mandatory = $true)]
-        [string]$UrlPrincipal
+        [string]$UrlPrincipal,
+
+        [int]$MaxPaginas = 20,
+
+        [int]$IntervaloSegundos = 5
     )
 
     try {
-        Write-Log -Level Debug -Message "AnimesDigital: acessando página principal: $UrlPrincipal"
+        $headersLista = Get-Headers-AnimesDigital-Lista
+        $todasPaginas = @()
+        $urlBase = $UrlPrincipal.TrimEnd('/')
 
-        $webRequest = Invoke-WebRequest -Uri $UrlPrincipal -Headers (Get-Headers-AnimesDigital-Lista) -UseBasicParsing
-        $html = $webRequest.Content
+        for ($pagina = 1; $pagina -le $MaxPaginas; $pagina++) {
+            $urlPagina = if ($pagina -eq 1) { $UrlPrincipal } else { "$urlBase/page/$pagina/" }
+            Write-Log -Level Debug -Message "AnimesDigital: acessando página $pagina : $urlPagina"
 
-        $Episodes = @()
-        # IDs de episódio podem ser alfanuméricos (ex.: 139082ds, 1a3c9c4c5v4)
-        # e o último episódio pode vir sem barra final na URL.
-        $blockRegex = '<a[^>]*href="(https://animesdigital\.org/video/a/([A-Za-z0-9]+)/?)"[^>]*>.*?</a>'
-        $numberRegexes = @(
-            '(?is)episode_list_episodes_num[^>]*>\s*(\d+)\s*<',
-            '(?is)<div[^>]*class="[^"]*title_anime[^"]*"[^>]*>[^<]*?(\d+)\s*</div>',
-            '(?is)(?:alt|title)="[^"]*Epis.{0,12}?(\d+)\s*"'
-        )
-
-        $epBlocks = @([regex]::Matches($html, $blockRegex, [System.Text.RegularExpressions.RegexOptions]::Singleline))
-        foreach ($block in $epBlocks) {
-            # Normaliza a barra final para manter a mesma URL canônica em todo o fluxo
-            $url = $block.Groups[1].Value.TrimEnd('/') + '/'
-            $numeroEpisode = 0
-
-            foreach ($pattern in $numberRegexes) {
-                $numberMatch = [regex]::Match($block.Value, $pattern)
-                if ($numberMatch.Success) {
-                    $numeroEpisode = [int]$numberMatch.Groups[1].Value
-                    break
-                }
+            try {
+                $webRequest = Invoke-WebRequest -Uri $urlPagina -Headers $headersLista -UseBasicParsing
+            }
+            catch {
+                if ($pagina -eq 1) { throw }
+                Write-Log -Level Info -Message "AnimesDigital: não foi possível acessar a página $pagina; encerrando paginação."
+                break
             }
 
-            if ($numeroEpisode -lt 1) { continue }
-
-            $Episodes += [pscustomobject]@{
-                Url              = $url
-                Episode          = $numeroEpisode
-                NumeroSeason  = 1
-            }
-        }
-
-        # Fallback: se o HTML não trouxer o número visível, usar a ordem de aparição
-        # invertida (o site lista os episódios do mais novo para o mais antigo).
-        if ($Episodes.Count -eq 0) {
-            $episodeFallback = 1
-            for ($i = $epBlocks.Count - 1; $i -ge 0; $i--) {
-                $Episodes += [pscustomobject]@{
-                    Url             = $epBlocks[$i].Groups[1].Value.TrimEnd('/') + '/'
-                    Episode         = $episodeFallback
-                    NumeroSeason = 1
+            $episodiosPagina = @(Obter-Episodes-AnimesDigitalPagina -Html $webRequest.Content)
+            if ($episodiosPagina.Count -eq 0) {
+                if ($pagina -eq 1) {
+                    Write-Log -Level Warn -Message 'AnimesDigital: nenhum episódio encontrado na página principal.'
                 }
-                $episodeFallback++
+                else {
+                    Write-Log -Level Info -Message "AnimesDigital: página $pagina sem episódios; encerrando paginação."
+                }
+                break
+            }
+
+            $todasPaginas += $episodiosPagina
+            Write-Log -Level Info -Message "AnimesDigital: página $pagina — $($episodiosPagina.Count) episódio(s) encontrado(s)."
+
+            if ($pagina -lt $MaxPaginas) {
+                Start-Sleep -Seconds $IntervaloSegundos
             }
         }
 
         # Remover duplicados por URL e ordenar pelo número do episódio
-        $Episodes = @($Episodes | Group-Object Url | ForEach-Object {
+        $Episodes = @($todasPaginas | Group-Object Url | ForEach-Object {
             $_.Group | Sort-Object Episode | Select-Object -First 1
         } | Sort-Object Episode | ForEach-Object {
             [pscustomobject]@{
-                Url             = $_.Url
-                Episode         = [int]$_.Episode
-                NumeroSeason = 1
+                Url           = $_.Url
+                Episode       = [int]$_.Episode
+                NumeroSeason  = 1
             }
         })
 
         if ($Episodes.Count -eq 0) {
-            Write-Log -Level Warn -Message 'AnimesDigital: nenhum episódio encontrado na página principal.'
+            Write-Log -Level Warn -Message 'AnimesDigital: nenhum episódio encontrado.'
             return @()
         }
 
-        Write-Log -Level Debug -Message "AnimesDigital: $($Episodes.Count) episódio(s) descoberto(s)."
+        Write-Log -Level Info -Message "AnimesDigital: $($Episodes.Count) episódio(s) descoberto(s) no total."
         return $Episodes
     }
     catch {
@@ -1347,7 +1398,7 @@ function Invoke-AnimesDigitalDownload {
             Write-Log -Level Warn -Message "AnimesDigital: episódio(s) $(Format-Episodes -Episode $ausentes) não encontrado(s) na URL informada ($UrlPrincipal); ignorando."
             # Novidade: episodes ausentes são contabilizados como Inexistentes, não como Falhas
             foreach ($ep in $ausentes) {
-                $nomesInexistentes += [System.IO.Path]::GetFileNameWithoutExtension((Get-CaminhoEpisodeAnimesDigital -SeasonDir $SeasonDir -Episode [int]$ep -Season $Season))
+                $nomesInexistentes += [System.IO.Path]::GetFileNameWithoutExtension((Get-CaminhoEpisodeAnimesDigital -SeasonDir $SeasonDir -Episode ([int]$ep) -Season $Season))
             }
             $inexistentes += $ausentes.Count
         }
@@ -1355,7 +1406,10 @@ function Invoke-AnimesDigitalDownload {
             Write-Log -Level Warn -Message "AnimesDigital: nenhum dos episódios solicitados ($(Format-Episodes -Episode $desejados)) foi encontrado na URL informada ($UrlPrincipal)."
             return [pscustomobject]@{ Total = 1; Sucesso = 0; Pulados = 0; Falhas = 0; Inexistentes = $desejados.Count; NomesInexistentes = $nomesInexistentes }
         }
-        $Episodes = @($Episodes | Where-Object { $disponiveisSet.Contains([int]$_.Episode) } | Sort-Object Episode)
+        # Filtra estritamente pelos episódios solicitados que foram encontrados
+        $encontradosSet = New-Object 'System.Collections.Generic.HashSet[int]'
+        foreach ($epNum in $encontrados) { [void]$encontradosSet.Add([int]$epNum) }
+        $Episodes = @($Episodes | Where-Object { $encontradosSet.Contains([int]$_.Episode) } | Sort-Object Episode)
     }
 
     $destinoDir = if ([string]::IsNullOrWhiteSpace($OutputDir)) { $SeasonDir } else { $OutputDir }
