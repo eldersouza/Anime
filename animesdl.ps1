@@ -798,12 +798,21 @@ function Invoke-AnimesOnlineCcDownload {
             @($episodiosDesejados | Where-Object { $_ -le $qtd }).Count -gt 0
         }).Count -gt 0
         if (-not $existeAlgum) {
-            Write-Log -Level Warn -Message "AnimesOnlineCC: nenhum dos episódios solicitados ($(Format-Episodes -Episode $episodiosDesejados)) foi encontrado nas Temporadas selecionadas."
+            # Nenhum dos episódios solicitados foi encontrado - contabiliza como inexistentes
+            $numeroPrimeiraSeason = [int]$selecionadas[0].Numero
+            $nomesInexistentes = @()
+            if ($episodiosDesejados.Count -gt 0) {
+                $nomesInexistentes = @($episodiosDesejados | ForEach-Object {
+                    [System.IO.Path]::GetFileNameWithoutExtension((Get-NomeArquivoEpisode -Season $numeroPrimeiraSeason -Episode $_))
+                })
+            }
             return [pscustomobject]@{
                 Total      = 1
                 Sucesso    = 0
                 Pulados    = 0
-                Falhas     = 1
+                Falhas     = 0
+                Inexistentes = $episodiosDesejados.Count
+                NomesInexistentes = $nomesInexistentes
                 Seasons = $selecionadas.Count
             }
         }
@@ -816,6 +825,9 @@ function Invoke-AnimesOnlineCcDownload {
     $sucesso = 0
     $pulados = 0
     $falha = 0
+    $inexistentes = 0
+    $nomesFalhas = @()
+    $nomesInexistentes = @()
 
     foreach ($temp in $selecionadas) {
         $numero = [int]$temp.Numero
@@ -841,7 +853,11 @@ function Invoke-AnimesOnlineCcDownload {
             if ($ausentes.Count -gt 0) {
                 $disponiveis = if ($qtdEpisodes -gt 0) { "1..$qtdEpisodes" } else { 'nenhum' }
                 Write-Log -Level Warn -Message "AnimesOnlineCC: Temporada $numero não possui o(s) episódio(s) $(Format-Episodes -Episode $ausentes) (disponíveis: $disponiveis); ignorando."
-                $falha += $ausentes.Count
+                # Novidade: episodes ausentes são contabilizados como Inexistentes, não como Falhas
+                foreach ($ep in $ausentes) {
+                    $nomesInexistentes += [System.IO.Path]::GetFileNameWithoutExtension((Get-NomeArquivoEpisode -Season $numero -Episode $ep))
+                }
+                $inexistentes += $ausentes.Count
             }
         }
 
@@ -873,6 +889,8 @@ function Invoke-AnimesOnlineCcDownload {
             $video = Get-HighestQualityVideoLink -EpisodePageUrl $urlEpisode
             if ($null -eq $video -or [string]::IsNullOrWhiteSpace($video.Url)) {
                 $falha++
+                $nomeSemExt = [System.IO.Path]::GetFileNameWithoutExtension($nomeArquivo)
+                $nomesFalhas += $nomeSemExt
                 Write-Log -Level Warn -Message "    Não foi possível obter URL do vídeo para a episódio $idx ($($temp.Titulo))."
                 continue
             }
@@ -895,16 +913,25 @@ function Invoke-AnimesOnlineCcDownload {
             }
             else {
                 $falha++
+                $nomeSemExt = [System.IO.Path]::GetFileNameWithoutExtension($nomeArquivo)
+                $nomesFalhas += $nomeSemExt
                 Write-Log -Level Warn -Message "    Falha ao baixar episódio $idx da $($temp.Titulo)."
             }
         }
     }
+
+    # Formatar listas para exibição (remover duplicatas, manter ordem)
+    $nomesFalhasUnicos = $nomesFalhas | Sort-Object -Unique
+    $nomesInexistentesUnicos = $nomesInexistentes | Sort-Object -Unique
 
     return [pscustomobject]@{
         Total      = $total
         Sucesso    = $sucesso
         Pulados    = $pulados
         Falhas     = $falha
+        Inexistentes = $inexistentes
+        NomesFalhas = $nomesFalhasUnicos
+        NomesInexistentes = $nomesInexistentesUnicos
         Seasons = $selecionadas.Count
     }
 }
@@ -1295,16 +1322,23 @@ function Invoke-AnimesDigitalDownload {
     # Etapa 23: filtra pelo número real dos episódios ANTES de criar qualquer pasta
     $ausentes = @()
     $desejados = @($Episode | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+    $nomesInexistentes = @()
+    $inexistentes = 0
     if ($desejados.Count -gt 0) {
         $disponiveis = @($Episodes | ForEach-Object { [int]$_.Episode })
         $encontrados = @($desejados | Where-Object { $disponiveis -contains $_ })
         $ausentes = @($desejados | Where-Object { $disponiveis -notcontains $_ })
         if ($ausentes.Count -gt 0) {
             Write-Log -Level Warn -Message "AnimesDigital: episódio(s) $(Format-Episodes -Episode $ausentes) não encontrado(s) na URL informada ($UrlPrincipal); ignorando."
+            # Novidade: episodes ausentes são contabilizados como Inexistentes, não como Falhas
+            foreach ($ep in $ausentes) {
+                $nomesInexistentes += [System.IO.Path]::GetFileNameWithoutExtension((Get-CaminhoEpisodeAnimesDigital -SeasonDir $SeasonDir -Episode [int]$ep -Season $Season))
+            }
+            $inexistentes += $ausentes.Count
         }
         if ($encontrados.Count -eq 0) {
             Write-Log -Level Warn -Message "AnimesDigital: nenhum dos episódios solicitados ($(Format-Episodes -Episode $desejados)) foi encontrado na URL informada ($UrlPrincipal)."
-            return [pscustomobject]@{ Total = 1; Sucesso = 0; Pulados = 0; Falhas = 1 }
+            return [pscustomobject]@{ Total = 1; Sucesso = 0; Pulados = 0; Falhas = 0; Inexistentes = $desejados.Count; NomesInexistentes = $nomesInexistentes }
         }
         $Episodes = @($Episodes | Where-Object { $encontrados -contains [int]$_.Episode } | Sort-Object Episode)
     }
@@ -1319,11 +1353,11 @@ function Invoke-AnimesDigitalDownload {
     $sucesso = 0
     $pulados = 0
     $falha = 0
+    $nomesFalhas = @()
 
-    # Etapa 23: episódios inexistentes na lista são avisados e contabilizados como falha
+    # Episódios inexistentes já foram contabilizados acima
     if ($ausentes.Count -gt 0) {
         $total += $ausentes.Count
-        $falha += $ausentes.Count
     }
 
     $idx = 0
@@ -1374,12 +1408,15 @@ function Invoke-AnimesDigitalDownload {
                 -OutputPath $outputPath -Episode $numeroEpisode `
                 -ParallelLimit $ParallelLimit -ChunkSize $ChunkSize
         }
+
         if ($ok) {
             $sucesso++
             Write-Log -Level Info -Message '    Download concluído.'
         }
         else {
             $falha++
+            $nomeSemExt = [System.IO.Path]::GetFileNameWithoutExtension($outputPath)
+            $nomesFalhas += $nomeSemExt
             Write-Log -Level Info -Message "    Falha ao processar episódio $numeroEpisode."
         }
     }
@@ -1388,11 +1425,18 @@ function Invoke-AnimesDigitalDownload {
     # Remove-PastasTemporarias só remove quando KeepTempDir=$false E FluxoComSegmentos.
     Remove-PastasTemporarias -Diretorio $destinoDir -KeepTempDir $KeepTempDir -FluxoComSegmentos
 
+    # Formatar listas para exibição
+    $nomesFalhasUnicos = $nomesFalhas | Sort-Object -Unique
+    $nomesInexistentesUnicos = $nomesInexistentes | Sort-Object -Unique
+
     return [pscustomobject]@{
         Total   = $total
         Sucesso = $sucesso
         Pulados = $pulados
         Falhas  = $falha
+        Inexistentes = $inexistentes
+        NomesFalhas = $nomesFalhasUnicos
+        NomesInexistentes = $nomesInexistentesUnicos
     }
 }
 
@@ -1442,9 +1486,12 @@ function Write-ResumoFinal {
     $sucesso = if ($null -ne $Resultado.Sucesso) { [int]$Resultado.Sucesso } else { 0 }
     $pulados = if ($null -ne $Resultado.Pulados) { [int]$Resultado.Pulados } else { 0 }
     $falhas = if ($null -ne $Resultado.Falhas) { [int]$Resultado.Falhas } else { 0 }
+    $inexistentes = if ($null -ne $Resultado.Inexistentes) { [int]$Resultado.Inexistentes } else { 0 }
+    $nomesFalhas = if ($null -ne $Resultado.NomesFalhas -and $Resultado.NomesFalhas.Count -gt 0) { @($Resultado.NomesFalhas | Where-Object { $_ }) } else { @() }
+    $nomesInexistentes = if ($null -ne $Resultado.NomesInexistentes -and $Resultado.NomesInexistentes.Count -gt 0) { @($Resultado.NomesInexistentes | Where-Object { $_ }) } else { @() }
 
     Write-Log -Level Summary -Message '========================================'
-    Write-Log -Level Summary -Message '  Download concluído!'
+    Write-Log -Level Summary -Message '  Resumo do Download:'
     Write-Log -Level Summary -Message '========================================'
     Write-Log -Level Summary -Message "Site: $Site"
     Write-Log -Level Summary -Message "Anime: $Anime"
@@ -1452,7 +1499,15 @@ function Write-ResumoFinal {
     Write-Log -Level Summary -Message "Total de episódios: $total"
     Write-Log -Level Summary -Message "Com sucesso (inclui pulados): $sucesso"
     Write-Log -Level Summary -Message "Pulados (já existentes): $pulados"
-    Write-Log -Level Summary -Message "Falhas: $falhas"
+    if ($nomesFalhas.Count -gt 0) {
+        Write-Log -Level Summary -Message "Falhas: $falhas ($($nomesFalhas -join ', '))"
+    }
+    else {
+        Write-Log -Level Summary -Message "Falhas: $falhas"
+    }
+    if ($inexistentes -gt 0) {
+        Write-Log -Level Summary -Message "Inexistentes: $inexistentes ($($nomesInexistentes -join ', '))"
+    }
 }
 
 try {
