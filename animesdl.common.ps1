@@ -587,7 +587,8 @@ function Invoke-Aria2cDownload {
             '-x', $conexoesAria2.ToString(),
             '-s', $conexoesAria2.ToString(),
             '-j', '1',
-            '-k', "$ChunkSize"
+            '-k', "$ChunkSize",
+            '--check-certificate=false'
         )
 
         if ($Headers) {
@@ -654,7 +655,11 @@ function Download-Video-PowerShell {
             $compatibleHeaders[$key] = $headersUsar[$key]
         }
 
-        Write-Log -Level Debug -Message "Download PowerShell: $Url -> $OutputPath"
+        # Ignora validação de certificado SSL no Windows (Schannel).
+        # Necessário quando revocation servers estão offline (erro 80092013).
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {[System.Net.Security.RemoteCertificateValidationCallback] { $true }}
+
+        Write-Log -Level Debug -Message "Download PowerShell: $Url -> $OutputPath (SSL validation bypassed)"
         Invoke-WebRequest -Uri $Url -Headers $compatibleHeaders -OutFile $OutputPath -UseBasicParsing
 
         return (Test-ArquivoEpisodeValido -CaminhoArquivo $OutputPath)
