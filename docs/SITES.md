@@ -123,15 +123,69 @@ Quando não há playlist m3u8 disponível:
 
 ---
 
+## MeusAnimes
+
+**URL:** https://meusanimes.blog
+
+### Estratégia de Download
+
+- **Tipo:** Direto MP4 (via token Blogger ou embed multi-servidor); fallback HLS/m3u8 quando não houver MP4
+- **Motor:** aria2c (com fallback PowerShell); FFmpeg apenas para fallback HLS
+- **Segmentos:** Não aplicável (download direto; sem pasta `-TEMP`)
+
+### Como Funciona
+
+1. **Descoberta de Temporadas/Episódios** (`Obter-SeasonsEAcoes-MeusAnimes`)
+   - Acessa a URL principal (`/a/<slug>/`)
+   - Faz parsing tolerante a aspas simples/duplas e acentuação (`Episódio`/`Episodio`)
+   - Extrai o **número real do episódio** pelo atributo `numerando` (formato `temporada - episodio`), com fallback pelo texto do link — nunca deriva temporada/episódio do slug
+   - Deduplica por URL e preserva a ordem; suporta listas esparsas (ex.: One Piece, 255 episódios listados numerados até 1180)
+
+2. **Resolução do Vídeo em Cadeia** (`Get-MeusAnimesVideoLink` + `Resolve-MeusAnimesVideoUrl`)
+   - Acessa a página do episódio (`/e/<slug>/`)
+   - Cadeia de candidatos com fallback, tentando em ordem até obter mídia válida:
+     - **Blogger** (`video.g?token=...`) → extrator genérico `Get-BloggerVideoLink` (itags/qualidades, preferência MP4)
+     - **API do player** (`serv*.meusdoramas.club/posts/get-video.php?episode_number=...&season_number=...&tmdb=...`) → normaliza `videoUrl` (string ou array)
+     - **Seletor de servidores** (`Servidor 01/02/03` via `iframe.php?a|b|c`) → segue destino (`#/video/...` → API; `/embed/` → embed)
+     - **Embed** (`video.meusdoramas.club/embed/...`) → `Get-MeusAnimesEmbedDirectUrl` extrai fontes JWPlayer, priorizando MP4
+     - **URL direta** `.mp4`/`.m3u8` → retornada conforme o tipo
+   - Proteções: try/catch por candidato, limite de profundidade (anti-loop), limite de candidatos
+
+3. **Download**
+   - MP4 direto via aria2c (múltiplas conexões), com fallback `Download-Video-PowerShell`
+   - HLS (quando resolvido como m3u8): pipeline FFmpeg existente (`Processar-M3u8`); se falhar, tenta o próximo candidato/servidor antes de marcar falha
+
+### Headers Necessários
+
+```
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0
+Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
+Accept-Language: pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7
+Referer: https://meusanimes.blog/
+```
+
+Perfis adicionais: JSON para a API `get-video.php` (Referer do host `serv*.meusdoramas.club`), headers de embed para `iframe.php` e `video.meusdoramas.club/embed/...`, e reuso do perfil Blogger para tokens `video.g`.
+
+### Regra de Season e episódios
+
+- Mesmo modelo do AnimesOnlineCC: `-Season N` baixa apenas a temporada N; `-Season All` baixa todas as temporadas da URL
+- `-Episode` usa o **número real do episódio** (como exibido/listado no site via `numerando`/texto), **não** o índice sequencial — necessário por causa das listas esparsas e dos slugs inconsistentes
+- Episódios solicitados e não encontrados são reportados como `Inexistentes` no resumo, sem criar pastas órfãs
+- Pasta padrão: `<Anime>\Temporada X\S{Season:D2}E{Episode real}.mp4` (com `-OutputDir`, salva direto na pasta informada)
+- **Sem pasta `-TEMP`**: `-KeepTempDir` é ignorado (download direto)
+
+---
+
 ## Comparação Rápida
 
-| Característica | AnimesOnlineCC | AnimesDigital |
-|----------------|----------------|---------------|
-| Tipo | Direto MP4 | Streaming HLS/DASH |
-| Motor | aria2c | FFmpeg |
-| Segmentos | Não | Sim |
-| TempDir | Ignorado | Mantido por padrão |
-| Temporadas | Sim (busca e nomeação) | Não na busca; `-Season` define pasta/nome |
-| Qualidade | Alta (1080p) | Alta (1080p+) |
-| Velocidade | Rápida | Moderada (concatenação) |
-| Dependências | aria2c | FFmpeg + curl |
+| Característica | AnimesOnlineCC | AnimesDigital | MeusAnimes |
+|----------------|----------------|---------------|------------|
+| Tipo | Direto MP4 | Streaming HLS/DASH | Direto MP4 (Blogger/embed) + fallback HLS |
+| Motor | aria2c | FFmpeg | aria2c (FFmpeg só no fallback HLS) |
+| Segmentos | Não | Sim | Não |
+| TempDir | Ignorado | Mantido por padrão | Ignorado |
+| Temporadas | Sim (busca e nomeação) | Não na busca; `-Season` define pasta/nome | Sim (busca e nomeação) |
+| `-Episode` | Índice sequencial por Season | Número real do episódio | Número real do episódio |
+| Qualidade | Alta (1080p) | Alta (1080p+) | Alta (720p+ conforme fonte) |
+| Velocidade | Rápida | Moderada (concatenação) | Rápida |
+| Dependências | aria2c | FFmpeg + curl | aria2c + curl (FFmpeg opcional p/ HLS) |

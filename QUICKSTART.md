@@ -56,6 +56,25 @@ Overgeared\
 
 > No AnimesDigital, `-Season` **não** filtra/busca episódios no site (o site não organiza temporadas na URL); ele define apenas a pasta `Temporada N` e o nome `S{NN}E<Episódio>.mp4`. Com `-Season All`, cai para `1` (`Temporada 1\S01E...`).
 
+### MeusAnimes (Blogger / Embed multi-servidor)
+
+```powershell
+# Download de Sudachi no Maoujou - Temporada 1, Episódio 1
+.\animesdl.ps1 -Anime "Sudachi no Maoujou" -URL "https://meusanimes.blog/a/sudachi-no-maoujou/" -Season 1 -Episode 1
+
+# Número real do episódio (lista esparsa, ex.: One Piece 1180)
+.\animesdl.ps1 -Anime "One Piece" -URL "https://meusanimes.blog/a/one-piece/" -Season 1 -Episode 1180
+```
+
+**Resultado:**
+```
+Sudachi no Maoujou\
+└── Temporada 1\
+    └── S01E01.mp4
+```
+
+> No MeusAnimes, `-Episode` usa o **número real do episódio** exibido no site (não o índice sequencial) — essencial para animes com numeração esparsa como One Piece. O download é direto (MP4), sem pasta `-TEMP`, no mesmo padrão do AnimesOnlineCC.
+
 ---
 
 ## 3. Downloads Parciais
@@ -71,6 +90,9 @@ Overgeared\
 
 # AnimesDigital - Episódio 10 apenas
 .\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesdigital.org/my-hero-academia" -Season 1 -Episode 10
+
+# MeusAnimes - Número real do episódio (lista esparsa)
+.\animesdl.ps1 -Anime "One Piece" -URL "https://meusanimes.blog/a/one-piece/" -Season 1 -Episode 1180
 ```
 
 `-Episode` aceita `0` (padrão = todos), números isolados, listas (`1,2,5`) e faixas inclusivas (`1..3`, `"1..3"`, `"1..3,7"`). Duplicados são removidos e a ordem é crescente; `0` não pode ser misturado com outros números.
@@ -154,7 +176,7 @@ choco install ffmpeg
 ### "Nenhuma temporada encontrada"
 
 - Verifique se a URL está correta
-- Tente com `-Site AnimesOnlineCC` ou `-Site AnimesDigital` manualmente
+- Tente com `-Site AnimesOnlineCC`, `-Site AnimesDigital` ou `-Site MeusAnimes` manualmente
 
 ### Download muito lento
 

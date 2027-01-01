@@ -1,6 +1,6 @@
 # AnimesDL - Download de Animes pra fins de Backup
 
-Script PowerShell para download de episódios de animes de plataformas como **AnimesOnlineCC** e **AnimesDigital** com o intuito de fazer backup para assistir posteriormente para evitar que o site saia do ar e não seja possível assistir os animes desejados.
+Script PowerShell para download de episódios de animes de plataformas como **AnimesOnlineCC**, **AnimesDigital** e **MeusAnimes** com o intuito de fazer backup para assistir posteriormente para evitar que o site saia do ar e não seja possível assistir os animes desejados.
 
 ## 1. Pré-requisitos
 
@@ -83,11 +83,11 @@ Uso básico do script animesdl.ps1:
 | `-Anime` | string | obrigatório | Nome da pasta do anime |
 | `-URL` | string | obrigatório | URL do anime (auto-detecta o site) |
 | `-Season` | string | obrigatório | Número da temporada ou "All". No AnimesDigital, a busca de episódios no site ignora o valor (usa apenas a URL), mas ele define a pasta/nome dos arquivos (ex.: `-Season 2` → `Temporada 2\S02E10.mp4`); `All` → `1` |
-| `-Site` | enum | "Auto" | `Auto` (auto-detecção pela URL), `AnimesOnlineCC` ou `AnimesDigital` |
+| `-Site` | enum | "Auto" | `Auto` (auto-detecção pela URL), `AnimesOnlineCC`, `AnimesDigital` ou `MeusAnimes` |
 | `-Episode` | object[] | 0 | `0` = todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (ex.: `1..3`, `3..1`, `"1..3"`, `"1..3,7"`) = episódios específicos (duplicados removidos e ordenados) |
 | `-OutputDir` | string | - | Pasta final exata para saída (sem anexar `<Anime>\Temporada X`) |
 | `-OutputFile` | string | - | Nome customizado do arquivo (somente nome, sem caminho; exige um único episódio em `-Episode`; `.mp4` adicionado se omitido) |
-| `-KeepTempDir` | bool | $true | Manter pasta temporária (`<Episódio>-TEMP`); ignorado no AnimesOnlineCC (download direto, sem `-TEMP`) |
+| `-KeepTempDir` | bool | $true | Manter pasta temporária (`<Episódio>-TEMP`); ignorado no AnimesOnlineCC e no MeusAnimes (download direto, sem `-TEMP`) |
 | `-ParallelLimit` | int | 5 | Downloads paralelos máximos |
 | `-DownloadEngine` | enum | "Segments" | "Segments" ou "Aria2c" |
 | `-LogLevel` | enum | "None" | "None", "Info", "Debug" |
@@ -124,7 +124,22 @@ Uso básico do script animesdl.ps1:
 # => Temporada 2\S02E10.mp4 e Temporada 2\S02E11.mp4
 ```
 
-### 5.3. Downloads Personalizados
+### 5.3. MeusAnimes (Blogger / Embed multi-servidor)
+
+```powershell
+# Download via Blogger (MP4 direto)
+.\animesdl.ps1 -Anime "Sudachi no Maoujou" -URL "https://meusanimes.blog/a/sudachi-no-maoujou/" -Season 1 -Episode 1
+
+# Lista esparsa: -Episode usa o número REAL do episódio exibido no site (não o índice sequencial)
+.\animesdl.ps1 -Anime "One Piece" -URL "https://meusanimes.blog/a/one-piece/" -Season 1 -Episode 1180
+
+# Embed multi-servidor (resolve automaticamente o melhor MP4 disponível)
+.\animesdl.ps1 -Anime "Avatar Aang the Last Airbender 2026 Dublado" -URL "https://meusanimes.blog/a/avatar-aang-the-last-airbender-2026-dublado/" -Season 1 -Episode 1
+```
+
+> No MeusAnimes, `-Episode` sempre usa o **número real do episódio** (como exibido no site), o que é essencial para animes com numeração esparsa (ex.: One Piece, com 255 episódios listados numerados até 1180). Não há pasta `-TEMP` (download direto).
+
+### 5.4. Downloads Personalizados
 
 ```powershell
 # Usar pasta de saída personalizada
@@ -162,10 +177,24 @@ Ex.: Utilizando o parâmetro `-Season 2 -Episode 10..11`:
   - A busca/listagem de episódios no site ignora `-Season` (usa somente a URL).
   - Com `-OutputDir`, os arquivos são salvos diretamente na pasta informada.
 
+### 6.3. **MeusAnimes** (padrão, sem `-OutputDir`):
+
+Mesmo padrão do AnimesOnlineCC: `<Anime>\Temporada N\S{NN}E<Episódio>.mp4`, onde `N` é o valor de `-Season` (`All` → `1`). Sem pasta `-TEMP`.
+
+```
+<Anime>\
+└── Temporada 1\
+    ├── S01E01.mp4
+    ├── S01E02.mp4
+    └── ...
+```
+
+> O número `<Episódio>` é o número real do episódio no site (ex.: One Piece → `S01E1180.mp4`).
+
 ## 7. Funcionalidades
 
 ### 7.1. Auto-detecção de Site
-O script detecta automaticamente se a URL pertence a AnimesOnlineCC ou AnimesDigital.
+O script detecta automaticamente se a URL pertence a AnimesOnlineCC, AnimesDigital ou MeusAnimes (`meusanimes.blog` e subdomínios).
 
 ### 7.2. Fallback automático
 Para AnimesDigital, o script tenta várias estratégias:
@@ -174,8 +203,8 @@ Para AnimesDigital, o script tenta várias estratégias:
 
 ### 7.3. Dependências Automáticas
 O script detecta e instala automaticamente:
-- **aria2c** (via Chocolatey) - para downloads rápidos em AnimesOnlineCC
-- **FFmpeg** - para concatenação de segmentos em AnimesDigital
+- **aria2c** (via Chocolatey) - para downloads rápidos em AnimesOnlineCC e MeusAnimes
+- **FFmpeg** - para concatenação de segmentos em AnimesDigital (e fallback HLS no MeusAnimes)
 - **curl.exe** - para requisições HTTP (já incluso no Windows)
 
 ## 8. Logs

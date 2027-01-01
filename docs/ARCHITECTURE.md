@@ -43,6 +43,7 @@ tests/                → Testes unitários
 │  │ (User-Agent,    │  │  ───────────────────────────────    │  │    │
 │  │  Referer, etc.) │  │  • Invoke-AnimesOnlineCcDownload   │  │    │
 │  └─────────────────┘  │  • Invoke-AnimesDigitalDownload    │  │    │
+│                       │  • Invoke-MeusAnimesDownload       │  │    │
 │                       │  • Invoke-Aria2cDownload           │  │    │
 │                       │  • Processar-M3u8                  │  │    │
 │                       └─────────────────────────────────────┘  │    │
@@ -122,6 +123,29 @@ Nome: Temporada N\S{N:D2}E{Episode:D2}.mp4 (ou -OutputFile, com um único episó
 [TempDir: <NomeBase>-TEMP mantido por padrão, conforme -KeepTempDir]
 ```
 
+### MeusAnimes (Direct Download MP4 — Blogger / Embed multi-servidor)
+
+```
+URL → Resolve-Site (meusanimes.blog) → MeusAnimes
+        ↓
+Obter-SeasonsEAcoes-MeusAnimes → Descoberta temporadas/episódios (número real via numerando)
+        ↓
+Filtrar-Seasons → Filtra por -Season (modelo AnimesOnlineCC)
+        ↓
+Resolve-Episodes (`0` = todos; `N`, `N,M,...`, `A..B`) → filtra pelo número real antes de criar pastas
+        ↓
+Resolve-MeusAnimesVideoUrl → cadeia com fallback:
+  • Blogger (video.g?token=) → Get-BloggerVideoLink → URL MP4
+  • API get-video.php (serv*.meusdoramas.club) → videoUrl (string/array)
+  • Seletor de servidores (iframe.php a|b|c) → API ou embed
+  • Embed video.meusdoramas.club → Get-MeusAnimesEmbedDirectUrl (prioriza MP4; HLS como fallback)
+        ↓
+Invoke-Aria2cDownload / Download-Video-PowerShell (MP4) ou Processar-M3u8 (fallback HLS)
+        ↓
+Nome: Temporada N\S{N:D2}E{Episode real}.mp4 (ou -OutputFile, com um único episódio)
+[Sem pasta -TEMP: download direto; -KeepTempDir ignorado]
+```
+
 ## Estratégias de Download
 
 ### Engine Segments (Padrão para AnimesDigital)
@@ -155,7 +179,7 @@ Quando o Player FHD falha:
 |------------|---------|---------|
 | Arquivo | `S{Season:D2}E{Episode:D2}.mp4` (ou `-OutputFile`) | `S01E01.mp4` |
 | Pasta Anime | `<Anime>` | `Overgeared` |
-| Pasta Temporada | `Temporada N` (ambos os sites; no AnimesDigital `N` vem de `-Season`, `All`→`1`) | `Temporada 1` / `Temporada 2` |
+| Pasta Temporada | `Temporada N` (todos os sites; no AnimesDigital `N` vem de `-Season`, `All`→`1`) | `Temporada 1` / `Temporada 2` |
 | Pasta Temp | `<NomeBase>-TEMP` | `S01E01-TEMP` |
 
 `-OutputDir` substitui essas pastas pela pasta final exata informada. `-Episode` aceita `0` (todos), lista (`1,2,5`) ou faixa inclusiva (`1..3`, `"1..3"`, `"1..3,7"`), sempre deduplicada e ordenada; episódios ausentes geram aviso e contam como falha, sem criar pastas órfãs se nenhum existir.
@@ -176,6 +200,7 @@ Quando o Player FHD falha:
 |------|--------|---------------|
 | AnimesOnlineCC | ignorado | Não cria -TEMP |
 | AnimesDigital | `$true` | Mantém `<Episode>-TEMP` |
+| MeusAnimes | ignorado | Não cria -TEMP (download direto) |
 | `$false` | - | Remove pasta ao final |
 
 ### Season Resolution
@@ -186,3 +211,5 @@ Quando o Player FHD falha:
 | AnimesOnlineCC | `All` | Todas as temporadas |
 | AnimesDigital | `N` | Ignorado na busca de episódios no site; usado para pasta `Temporada N` e nome `S{N:D2}E{Episode:D2}.mp4` |
 | AnimesDigital | `All` | Ignorado na busca; fallback para `1` (pasta `Temporada 1` / `S01E...`, com aviso) |
+| MeusAnimes | `N` | Apenas temporada N (busca e nomeação, modelo AnimesOnlineCC) |
+| MeusAnimes | `All` | Todas as temporadas |

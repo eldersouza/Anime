@@ -8,6 +8,7 @@ O AnimesDL requer diferentes dependências conforme o site e estratégia de down
 |------|--------------|----------------------|
 | AnimesOnlineCC | aria2c, curl.exe | Via Chocolatey |
 | AnimesDigital | FFmpeg, curl.exe | Via Chocolatey |
+| MeusAnimes | aria2c, curl.exe (FFmpeg opcional, fallback HLS) | Via Chocolatey |
 
 ---
 
@@ -45,6 +46,14 @@ aria2c --version
 ```powershell
 $env:SystemRoot\System32\curl.exe --version
 ```
+
+---
+
+## MeusAnimes
+
+Mesmas dependências do AnimesOnlineCC: **aria2c** (download direto de MP4 via token Blogger ou embed multi-servidor, com fallback PowerShell) e **curl.exe** (requisições HTTP de páginas, API do player e embed).
+
+O **FFmpeg** é **opcional** para o MeusAnimes: só é necessário quando a fonte resolvida for HLS/m3u8 (fallback via `Processar-M3u8`), pois a prioridade é sempre MP4.
 
 ---
 
