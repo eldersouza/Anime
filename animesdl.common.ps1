@@ -376,7 +376,7 @@ function Test-CurlAvailable {
 function Resolve-Dependencias {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital', 'MeusAnimes')]
         [string]$Site,
 
         [Parameter(Mandatory = $true)]
@@ -385,7 +385,7 @@ function Resolve-Dependencias {
     )
 
     if ($Site -eq 'AnimesOnlineCC') {
-        if (Instalar-Chocolatey) {
+    if ( -eq 'AnimesOnlineCC' -or  -eq 'MeusAnimes') {
             $null = Instalar-Aria2c
         }
         if (Test-Aria2cAvailable) {

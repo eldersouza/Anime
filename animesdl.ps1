@@ -16,7 +16,7 @@
     porém o valor informado é usado para nomear/salvar os arquivos e a pasta (ex.: -Season 2 => Temporada 2 / S02E10.mp4).
     No AnimesDigital, -Season All é tratado como 1 para nomeação/pasta (com aviso).
 .PARAMETER Site
-    Site alvo: Auto (padrão - auto-detecção), AnimesOnlineCC, ou AnimesDigital.
+    Site alvo: Auto (padrão - auto-detecção), AnimesOnlineCC, AnimesDigital ou MeusAnimes.
 .PARAMETER Episode
     0 (padrão) = baixa todos os episódios; N, N,M,... ou faixa inclusiva A..B (ex.: 1..3, 3..1,
     "1..3", "1..3,7") = baixa somente os episódios especificados (valores duplicados são deduplicados
@@ -89,7 +89,7 @@ param(
     [string]$Season,     # Número da Season ou "All" (AnimesOnlineCC)
 
     [Parameter(Mandatory = $false)]
-    [ValidateSet('Auto', 'AnimesOnlineCC', 'AnimesDigital')]
+    [ValidateSet('Auto', 'AnimesOnlineCC', 'AnimesDigital', 'MeusAnimes')]
     [string]$Site = 'Auto', # Detecção automática ou override manual
 
     [Parameter(Mandatory = $false)]
@@ -158,7 +158,7 @@ function Resolve-Site {
         [string]$Url,
 
         [Parameter(Mandatory = $true)]
-        [ValidateSet('Auto', 'AnimesOnlineCC', 'AnimesDigital')]
+        [ValidateSet('Auto', 'AnimesOnlineCC', 'AnimesDigital', 'MeusAnimes')]
         [string]$Site
     )
 
@@ -188,8 +188,11 @@ function Resolve-Site {
     if ($hostLower -eq 'animesdigital.org' -or $hostLower.EndsWith('.animesdigital.org')) {
         return 'AnimesDigital'
     }
+    if ($hostLower -eq 'meusanimes.blog' -or $hostLower.EndsWith('.meusanimes.blog')) {
+        return 'MeusAnimes'
+    }
 
-    throw "Não foi possível detectar o site automaticamente pela URL '$Url'. Informe -Site (AnimesOnlineCC ou AnimesDigital)."
+    throw "Não foi possível detectar o site automaticamente pela URL '$Url'. Informe -Site (AnimesOnlineCC, AnimesDigital ou MeusAnimes)." 
 }
 
 # Retorna [int] (Season específica) ou 'All' (todas no AnimesOnlineCC).
@@ -199,7 +202,7 @@ function Resolve-Site {
 function Resolve-Season {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital', 'MeusAnimes')]
         [string]$Site,
 
         [Parameter(Mandatory = $true)]
@@ -228,7 +231,7 @@ function Resolve-Season {
         throw "Valor inválido em -Season '$Season'. Para AnimesDigital informe um inteiro positivo (ex.: 1) ou 'All'."
     }
 
-    # AnimesOnlineCC: número específico ou 'All'
+    # AnimesOnlineCC / MeusAnimes: número específico ou 'All'
     if ($valor -ieq 'All') {
         return 'All'
     }
@@ -240,7 +243,7 @@ function Resolve-Season {
         return $numero
     }
 
-    throw "Valor inválido em -Season '$Season'. Para AnimesOnlineCC informe um número (ex.: 1) ou 'All'."
+    throw "Valor inválido em -Season '$Season'. Para $Site informe um número (ex.: 1) ou 'All'." 
 }
 
 # No AnimesOnlineCC o parâmetro é desprezado (download direto, sem pasta -TEMP).
@@ -248,14 +251,14 @@ function Resolve-Season {
 function Resolve-KeepTempDir {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital', 'MeusAnimes')]
         [string]$Site,
 
         [Parameter(Mandatory = $true)]
         [bool]$KeepTempDir
     )
 
-    if ($Site -eq 'AnimesOnlineCC') {
+    if ($Site -eq 'AnimesOnlineCC' -or $Site -eq 'MeusAnimes') {
         return $false
     }
     return $KeepTempDir
@@ -462,7 +465,7 @@ function Confirmar-OutputFileMultiSeason {
 function Test-DownloadEngineCompativel {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital', 'MeusAnimes')]
         [string]$Site,
 
         [Parameter(Mandatory = $true)]
@@ -475,7 +478,7 @@ function Test-DownloadEngineCompativel {
     }
 }
 
-# Retorna caminhos-base. Para AnimesOnlineCC, SeasonDir é $null até a descoberta das Seasons.
+# Retorna caminhos-base. Para AnimesOnlineCC/MeusAnimes, SeasonDir é $null até a descoberta das Seasons.
 function Resolve-CaminhosBase {
     param(
         [Parameter(Mandatory = $true)]
@@ -485,7 +488,7 @@ function Resolve-CaminhosBase {
         [string]$Anime,
 
         [Parameter(Mandatory = $true)]
-        [ValidateSet('AnimesOnlineCC', 'AnimesDigital')]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital', 'MeusAnimes')]
         [string]$Site,
 
         [int]$SeasonNumero = 1
@@ -493,13 +496,20 @@ function Resolve-CaminhosBase {
 
     $AnimeDir = Join-Path $BaseDir $Anime
     $SeasonDir = $null
+    $NomeSeason = "Temporada $SeasonNumero"
 
     if ($Site -eq 'AnimesDigital') {
-        $SeasonDir = Join-Path $AnimeDir ("Temporada $SeasonNumero")
+        $CaminhosSeasonDir = Join-Path $AnimeDir $NomeSeason
+        $SeasonDir = $CaminhosSeasonDir
     }
+    elseif ($SeasonNumero -gt 0) {
+        # AnimesOnlineCC / MeusAnimes: Season conhecida (número específico)
+        $SeasonDir = Join-Path $AnimeDir $NomeSeason
+    }
+    # AnimesOnlineCC / MeusAnimes + All: SeasonDir fica $null;
 
     return [pscustomobject]@{
-        AnimeDir      = $AnimeDir
+        AnimeDir  = $AnimeDir
         SeasonDir = $SeasonDir
     }
 }
@@ -609,6 +619,38 @@ function Get-Headers-AnimesDigital-Cdn {
     param([string]$Referer = 'https://api.anivideo.net/')
 
     return New-HeaderSet -Referer $Referer
+}
+
+# MeusAnimes - pagina do anime/episodio
+function Get-Headers-MeusAnimes-Pagina {
+    param([string]$Referer = 'https://meusanimes.blog/')
+
+    return New-HeaderSet -Accept 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' `
+                         -AcceptLanguage 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7' `
+                         -Referer $Referer -FetchDest 'document' -FetchMode 'navigate' -FetchSite 'same-origin' `
+                         -SemHeadersRestritos
+}
+
+# MeusAnimes - API get-video.php (serv*.meusdoramas.club)
+function Get-Headers-MeusAnimes-Api {
+    param([string]$Referer = 'https://serv01.meusdoramas.club/')
+
+    return @{
+        'User-Agent'      = $FirefoxUserAgent
+        'Accept'          = 'application/json, text/plain, */*'
+        'Accept-Language' = 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7'
+        'Referer'         = $Referer
+    }
+}
+
+# MeusAnimes - paginas do player/embed (serv*/e/, iframe.php, video.meusdoramas.club)
+function Get-Headers-MeusAnimes-Embed {
+    param([string]$Referer = 'https://meusanimes.blog/')
+
+    return New-HeaderSet -Accept 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' `
+                         -AcceptLanguage 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7' `
+                         -Referer $Referer -FetchDest 'iframe' -FetchMode 'navigate' -FetchSite 'cross-site' `
+                         -SemHeadersRestritos
 }
 
 # ==============================================================================
@@ -1598,6 +1640,342 @@ function Invoke-AnimesDigitalDownload {
 
 # ==============================================================================
 # CONTRATO PARA ADICIONAR NOVOS SITES (Etapa 17)
+
+# ==============================================================================
+# MODULO MEUSANIMES - Descoberta de Seasons/Episodios (Etapa 2.3)
+# ==============================================================================
+# Retorna: { Numero; Titulo; UrlSeason; Episodes[] } onde Episodes = { Url; Episode; NumeroSeason }
+function Obter-SeasonsEAcoes-MeusAnimes {
+    param([Parameter(Mandatory = $true)][string]$UrlPrincipal)
+    try {
+        Write-Log -Level Debug -Message "MeusAnimes: acessando pagina principal: $UrlPrincipal"
+        $webRequest = Invoke-WebRequest -Uri $UrlPrincipal -Headers (Get-Headers-MeusAnimes-Pagina -Referer $UrlPrincipal) -UseBasicParsing
+        $html = $webRequest.Content
+        $partes = [regex]::Split($html, "<div[^>]+class=['""]se-c['""][^>]*>")
+        $resultado = @()
+        for ($i = 1; $i -lt $partes.Count; $i++) {
+            $tempHtml = $partes[$i]
+            $numMatch = [regex]::Match($tempHtml, "<span[^>]+class=['""][^'""]*se-t[^'""]*['""][^>]*>\s*(\d+)\s*</span>", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $numeroSeason = if ($numMatch.Success) { [int]$numMatch.Groups[1].Value } else { 0 }
+            $tituloMatch = [regex]::Match($tempHtml, "<span[^>]+class=['""]title['""][^>]*>\s*([^<]+?)\s*(?:<|$)", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $tituloSeason = if ($tituloMatch.Success) { $tituloMatch.Groups[1].Value.Trim() } else { "Temporada $numeroSeason" }
+            $itemMatches = [regex]::Matches($tempHtml, "(?is)<li[^>]*>.*?</li>")
+            $listaEpisodes = @()
+            $urlsVistas = @{}
+            foreach ($item in $itemMatches) {
+                $bloco = $item.Value
+                $hrefMatch = [regex]::Match($bloco, "href=['""](https://meusanimes\.blog/e/[^'""]+)['""]", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                if (-not $hrefMatch.Success) { continue }
+                $urlEp = ConvertFrom-HtmlEntities -InputString $hrefMatch.Groups[1].Value.Trim()
+                if ($urlsVistas.ContainsKey($urlEp)) { continue }
+                $numeroEpisode = 0
+                $numMatchEp = [regex]::Match($bloco, "<div[^>]+class=['""]numerando['""][^>]*>\s*(\d+)\s*-\s*(\d+)\s*</div>", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                if ($numMatchEp.Success) {
+                    $numeroEpisode = [int]$numMatchEp.Groups[2].Value
+                    if ($numeroSeason -le 0) { $numeroSeason = [int]$numMatchEp.Groups[1].Value }
+                }
+                if ($numeroEpisode -le 0) {
+                    $txtMatch = [regex]::Match($bloco, "(?i)Epis[oó]dio\s*(\d+)")
+                    if ($txtMatch.Success) { $numeroEpisode = [int]$txtMatch.Groups[1].Value }
+                }
+                if ($numeroEpisode -le 0) { continue }
+                $urlsVistas[$urlEp] = $true
+                $listaEpisodes += [pscustomobject]@{ Url = $urlEp; Episode = $numeroEpisode; NumeroSeason = $numeroSeason }
+            }
+            if ($listaEpisodes.Count -eq 0) {
+                    $linkMatches = [regex]::Matches($tempHtml, "(?i)Epis[oó]dio\s*(\d+).*?</a>", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                foreach ($lm in $linkMatches) {
+                    $urlEp = ConvertFrom-HtmlEntities -InputString $lm.Groups[1].Value.Trim()
+                    if ($urlsVistas.ContainsKey($urlEp)) { continue }
+                    $urlsVistas[$urlEp] = $true
+                    $listaEpisodes += [pscustomobject]@{ Url = $urlEp; Episode = [int]$lm.Groups[2].Value; NumeroSeason = $numeroSeason }
+                }
+            }
+            if ($numeroSeason -le 0) { $numeroSeason = $i }
+            $resultado += [pscustomobject]@{ Numero = $numeroSeason; Titulo = $tituloSeason; UrlSeason = $UrlPrincipal; Episodes = $listaEpisodes }
+        }
+        Write-Log -Level Debug -Message "MeusAnimes: $($resultado.Count) temporada(s) descoberta(s)."
+        return $resultado
+    } catch {
+        Write-Log -Level Error -Message "Erro ao descobrir temporadas e episodios (MeusAnimes): $_"
+        return @()
+    }
+}
+
+function Get-MeusAnimesEmbedDirectUrl {
+    param([Parameter(Mandatory = $true)][string]$EmbedUrl, [string]$Referer = 'https://serv01.meusdoramas.club/')
+    try {
+        Write-Log -Level Debug -Message "MeusAnimes: acessando embed: $EmbedUrl"
+        $resp = Invoke-WebRequest -Uri $EmbedUrl -Headers (Get-Headers-MeusAnimes-Embed -Referer $Referer) -UseBasicParsing
+        $html = $resp.Content
+        $candidatos = @()
+        $fileMatches = [regex]::Matches($html, '"file"\s*:\s*"(https?:\\/\\/[^"]+)"', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        foreach ($m in $fileMatches) {
+            $u = ($m.Groups[1].Value -replace '\\/', '/') -replace '\\u0026', '&' -replace '\\u003d', '='
+            if ([string]::IsNullOrWhiteSpace($u)) { continue }
+            $tipo = if ($u -match '\.m3u8(\?|$)') { 'Hls' } else { 'Direct' }
+            $candidatos += [pscustomobject]@{ Url = $u; Type = $tipo; Label = 'embed' }
+        }
+        if ($candidatos.Count -eq 0) {
+            $mediaMatches = [regex]::Matches($html, 'https?://[^"''\s<>\\]+?\.(?:mp4|m3u8)(?:\?[^"''\s<>\\]*)?', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            foreach ($m in $mediaMatches) {
+                $u = $m.Value -replace '\\/', '/'
+                $tipo = if ($u -match '\.m3u8(\?|$)') { 'Hls' } else { 'Direct' }
+                $candidatos += [pscustomobject]@{ Url = $u; Type = $tipo; Label = 'embed' }
+            }
+        }
+        $candidatos = @($candidatos | Group-Object -Property Url | ForEach-Object { $_.Group[0] })
+        if ($candidatos.Count -eq 0) { Write-Log -Level Debug -Message "MeusAnimes: sem midia no embed: $EmbedUrl"; return $null }
+        $mp4 = @($candidatos | Where-Object { $_.Url -match '\.mp4(\?|$)' })
+        if ($mp4.Count -gt 0) { return [pscustomobject]@{ Tipo = 'Direct'; Url = $mp4[0].Url; Qualidade = $mp4[0].Label; Fonte = 'MeusAnimes-Embed' } }
+        $m3u8 = @($candidatos | Where-Object { $_.Url -match '\.m3u8(\?|$)' })
+        if ($m3u8.Count -gt 0) { return [pscustomobject]@{ Tipo = 'Hls'; Url = $m3u8[0].Url; Qualidade = $m3u8[0].Label; Fonte = 'MeusAnimes-Embed' } }
+        return [pscustomobject]@{ Tipo = 'Direct'; Url = $candidatos[0].Url; Qualidade = $candidatos[0].Label; Fonte = 'MeusAnimes-Embed' }
+    } catch { Write-Log -Level Debug -Message "MeusAnimes: falha ao resolver embed ${EmbedUrl}: $_"; return $null }
+}
+
+function Resolve-MeusAnimesVideoUrl {
+    param([Parameter(Mandatory = $true)][string]$VideoUrl, [string]$Referer = 'https://meusanimes.blog/', [string]$EpisodePageUrl = '', [int]$Depth = 0)
+    if ($Depth -gt 3) { return $null }
+    $url = ([string]$VideoUrl).Trim() -replace '\\/', '/'
+    if ([string]::IsNullOrWhiteSpace($url)) { return $null }
+
+    if ($url -match 'blogger\.com/video\.g\?token=' -or ($url -match 'blogspot\.' -and $url -match 'token=')) {
+        $video = Get-BloggerVideoLink -BloggerOrBlogspotUrl $url -Headers (Get-Headers-AnimesOnlineCc-Blogger) -Referer $EpisodePageUrl
+        if ($null -ne $video -and -not [string]::IsNullOrWhiteSpace($video.Url)) {
+            return [pscustomobject]@{ Tipo = 'Direct'; Url = $video.Url; Itag = $video.Itag; Qualidade = $video.Qualidade; Fonte = 'Blogger' }
+        }
+        return $null
+    }
+    if ($url -match '\.mp4(\?|$)') { return [pscustomobject]@{ Tipo = 'Direct'; Url = $url; Qualidade = 'Direto'; Fonte = 'Direto' } }
+    if ($url -match '\.m3u8(\?|$)') { return [pscustomobject]@{ Tipo = 'Hls'; Url = $url; Qualidade = 'HLS'; Fonte = 'Direto' } }
+
+    if ($url -match '/e/\?' -or ($url -match 'serv\d*\.meusdoramas\.club/e/' -and $url -match '[?&][abc]=')) {
+        try {
+            $resp = Invoke-WebRequest -Uri $url -Headers (Get-Headers-MeusAnimes-Embed -Referer $Referer) -UseBasicParsing
+            $html = $resp.Content
+            $opcoes = @([regex]::Matches($html, "href=['""]([^'""]*iframe\.php\?[^'""]+)['""]", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase) | ForEach-Object { $_.Groups[1].Value })
+            if ($opcoes.Count -eq 0) { $opcoes = @([regex]::Matches($html, "href=['""]([^'""]*[?&][abc]=[^'""]+)['""]", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase) | ForEach-Object { $_.Groups[1].Value }) }
+            foreach ($op in $opcoes) {
+                $opUrl = $op
+                if ($opUrl -notmatch '^https?://') { $baseUri = [System.Uri]$url; $opUrl = (New-Object System.Uri($baseUri, $opUrl)).AbsoluteUri }
+                try {
+                    $opResp = Invoke-WebRequest -Uri $opUrl -Headers (Get-Headers-MeusAnimes-Embed -Referer $url) -UseBasicParsing
+                    $opHtml = $opResp.Content
+                    $iframeMatch = [regex]::Match($opHtml, "<iframe[^>]+src=['""]([^'""]+)['""]", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                    if (-not $iframeMatch.Success) { continue }
+                    $dest = $iframeMatch.Groups[1].Value.Trim()
+                    if ($dest -notmatch '^https?://') { $baseUri2 = [System.Uri]$opUrl; $dest = (New-Object System.Uri($baseUri2, $dest)).AbsoluteUri }
+                    $videoRoute = [regex]::Match($dest, 'https?://([^/]+)/?#/video/(\d+)/(\d+)/(\d+)')
+                    if ($videoRoute.Success) {
+                        $hostDomain = $videoRoute.Groups[1].Value; $tmdb = $videoRoute.Groups[2].Value; $t = $videoRoute.Groups[3].Value; $e = $videoRoute.Groups[4].Value
+                        $api = "https://$hostDomain/posts/get-video.php?episode_number=$e&season_number=$t&tmdb=$tmdb"
+                        try {
+                            $apiResp = Invoke-WebRequest -Uri $api -Headers (Get-Headers-MeusAnimes-Api -Referer "https://$hostDomain/") -UseBasicParsing
+                            $json = $apiResp.Content | ConvertFrom-Json
+                            if ($json -and $json.success -and $json.videoUrl) {
+                                foreach ($vu in @($json.videoUrl)) {
+                                    $r = Resolve-MeusAnimesVideoUrl -VideoUrl ([string]$vu) -Referer "https://$hostDomain/" -EpisodePageUrl $EpisodePageUrl -Depth ($Depth + 1)
+                                    if ($null -ne $r) { return $r }
+                                }
+                            }
+                        } catch { Write-Log -Level Debug -Message "MeusAnimes: falha API $api : $_" }
+                        continue
+                    }
+                    if ($dest -match '/embed/') { $r = Get-MeusAnimesEmbedDirectUrl -EmbedUrl $dest -Referer $opUrl; if ($null -ne $r) { return $r }; continue }
+                    $r2 = Resolve-MeusAnimesVideoUrl -VideoUrl $dest -Referer $opUrl -EpisodePageUrl $EpisodePageUrl -Depth ($Depth + 1)
+                    if ($null -ne $r2) { return $r2 }
+                } catch { Write-Log -Level Debug -Message "MeusAnimes: falha opcao servidor ${opUrl}: $_" }
+            }
+        } catch { Write-Log -Level Debug -Message "MeusAnimes: falha seletor ${url}: $_" }
+        return $null
+    }
+
+    if ($url -match '/embed/') { return Get-MeusAnimesEmbedDirectUrl -EmbedUrl $url -Referer $Referer }
+
+    try {
+        $resp2 = Invoke-WebRequest -Uri $url -Headers (Get-Headers-MeusAnimes-Embed -Referer $Referer) -UseBasicParsing
+        $html2 = $resp2.Content
+        $iframeMatches = [regex]::Matches($html2, "<iframe[^>]+src=['""]([^'""]+)['""]", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        foreach ($im in $iframeMatches) {
+            $u2 = $im.Groups[1].Value
+            if ($u2 -match 'blogger\.com/video\.g|/embed/|\.mp4|\.m3u8') {
+                $r = Resolve-MeusAnimesVideoUrl -VideoUrl $u2 -Referer $url -EpisodePageUrl $EpisodePageUrl -Depth ($Depth + 1)
+                if ($null -ne $r) { return $r }
+            }
+        }
+    } catch { }
+    return $null
+}
+
+function Get-MeusAnimesVideoLink {
+    param([Parameter(Mandatory = $true)][string]$EpisodePageUrl)
+    try {
+        Write-Log -Level Debug -Message "MeusAnimes: buscando pagina do episodio: $EpisodePageUrl"
+        $webRequest = Invoke-WebRequest -Uri $EpisodePageUrl -Headers (Get-Headers-MeusAnimes-Pagina -Referer $EpisodePageUrl) -UseBasicParsing
+        $html = $webRequest.Content
+        $iframeMatches = @([regex]::Matches($html, "<iframe[^>]+src=['""]([^'""]+)['""]", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase))
+        if ($iframeMatches.Count -eq 0) { Write-Log -Level Warn -Message "MeusAnimes: nenhum iframe de player encontrado em: $EpisodePageUrl"; return $null }
+
+        foreach ($im in $iframeMatches) {
+            $src = ConvertFrom-HtmlEntities -InputString $im.Groups[1].Value.Trim()
+            $route = [regex]::Match($src, 'https?://([^/]+)/?#/video/(\d+)/(\d+)/(\d+)')
+            if (-not $route.Success) { continue }
+            $hostDomain = $route.Groups[1].Value; $tmdb = $route.Groups[2].Value; $season = $route.Groups[3].Value; $ep = $route.Groups[4].Value
+            $api = "https://$hostDomain/posts/get-video.php?episode_number=$ep&season_number=$season&tmdb=$tmdb"
+            Write-Log -Level Debug -Message "MeusAnimes: API do player: $api"
+            try {
+                $apiResp = Invoke-WebRequest -Uri $api -Headers (Get-Headers-MeusAnimes-Api -Referer "https://$hostDomain/") -UseBasicParsing
+                $json = $apiResp.Content | ConvertFrom-Json
+                if (-not $json -or -not $json.success -or -not $json.videoUrl) { continue }
+                foreach ($vu in @($json.videoUrl)) {
+                    $r = Resolve-MeusAnimesVideoUrl -VideoUrl ([string]$vu) -Referer "https://$host/" -EpisodePageUrl $EpisodePageUrl -Depth 0
+                    if ($null -ne $r) { Write-Log -Level Debug -Message "MeusAnimes: fonte resolvida ($($r.Fonte), tipo $($r.Tipo))"; return $r }
+                }
+            } catch { Write-Log -Level Debug -Message "MeusAnimes: falha ao consultar API ${api}: $_" }
+        }
+
+        foreach ($im in $iframeMatches) {
+            $src = ConvertFrom-HtmlEntities -InputString $im.Groups[1].Value.Trim()
+            if ($src -match 'blogger\.com/video\.g\?token=') {
+                $video = Get-BloggerVideoLink -BloggerOrBlogspotUrl $src -Headers (Get-Headers-AnimesOnlineCc-Blogger) -Referer $EpisodePageUrl
+                if ($null -ne $video) { return $video }
+            }
+        }
+        Write-Log -Level Warn -Message "MeusAnimes: nao foi possivel resolver video em: $EpisodePageUrl"
+        return $null
+    } catch { Write-Log -Level Error -Message "Erro ao processar episodio MeusAnimes ${EpisodePageUrl}: $_"; return $null }
+}
+
+function Invoke-MeusAnimesDownload {
+    param(
+        [Parameter(Mandatory = $true)][string]$UrlPrincipal,
+        [Parameter(Mandatory = $true)][string]$AnimeDir,
+        [Parameter(Mandatory = $true)][object]$Season,
+        [int]$Connections = 5,
+        [int]$ChunkSize = 1048576,
+        [int[]]$Episode = @(0),
+        [string]$OutputDir = '',
+        [string]$OutputFile = ''
+    )
+
+    $Seasons = @(Obter-SeasonsEAcoes-MeusAnimes -UrlPrincipal $UrlPrincipal)
+    if ($Seasons.Count -eq 0) { throw "Nenhuma temporada encontrada na URL informada ($UrlPrincipal). Verifique o link." }
+    $selecionadas = @(Filtrar-Seasons -Seasons $Seasons -Season $Season)
+    if ($selecionadas.Count -eq 0) { throw "Nenhuma temporada corresponde a '$Season' na URL informada ($UrlPrincipal)." }
+
+    $episodiosDesejados = @($Episode | Sort-Object -Unique)
+    $todosOsEpisodios = $episodiosDesejados.Count -eq 1 -and [int]$episodiosDesejados[0] -eq 0
+    if (-not $todosOsEpisodios) { $episodiosDesejados = @($episodiosDesejados | Where-Object { [int]$_ -gt 0 } | Sort-Object -Unique) }
+
+    $totalSucesso = 0; $totalPulados = 0; $totalFalhas = 0; $totalEpisodios = 0; $totalInexistentes = 0
+    $nomesFalhas = @(); $nomesInexistentes = @()
+
+    foreach ($temporada in $selecionadas) {
+        $numeroSeason = [int]$temporada.Numero
+        $episodios = @($temporada.Episodes)
+        $totalNaSeason = $episodios.Count
+        $tituloSeason = $temporada.Titulo
+        $mapEpisodios = @{}
+        foreach ($epItem in $episodios) { $n = [int]$epItem.Episode; if (-not $mapEpisodios.ContainsKey($n)) { $mapEpisodios[$n] = $epItem } }
+
+        if ($todosOsEpisodios) {
+            $numerosParaBaixar = @($episodios | ForEach-Object { [int]$_.Episode } | Sort-Object -Unique)
+        } else {
+            $numerosParaBaixar = @($episodiosDesejados | Where-Object { $mapEpisodios.ContainsKey([int]$_) } | Sort-Object -Unique)
+            $ausentes = @($episodiosDesejados | Where-Object { -not $mapEpisodios.ContainsKey([int]$_) } | Sort-Object -Unique)
+            if ($ausentes.Count -gt 0) {
+                Write-Log -Level Warn -Message "Episodio(s) $(Format-Episodes -Episode $ausentes) nao encontrado(s) na $tituloSeason (MeusAnimes); ignorando."
+                foreach ($epAusente in $ausentes) {
+                    $nomeEpAusente = if (-not [string]::IsNullOrWhiteSpace($OutputFile)) { $OutputFile } else { Get-NomeArquivoEpisode -Season $numeroSeason -Episode ([int]$epAusente) }
+                    $nomesInexistentes += [System.IO.Path]::GetFileNameWithoutExtension($nomeEpAusente)
+                }
+                $totalInexistentes += $ausentes.Count; $totalEpisodios += $ausentes.Count
+            }
+            if ($numerosParaBaixar.Count -eq 0) { Write-Log -Level Warn -Message "Nenhum dos episodios solicitados ($(Format-Episodes -Episode $episodiosDesejados)) foi encontrado na $tituloSeason (MeusAnimes)."; continue }
+        }
+
+        if ($totalNaSeason -eq 0 -and $todosOsEpisodios) { Write-Log -Level Warn -Message "Nenhum episodio encontrado na $tituloSeason."; continue }
+
+        $outputDirectory = if (-not [string]::IsNullOrWhiteSpace($OutputDir)) { $OutputDir } else { Join-Path $AnimeDir "Temporada $numeroSeason" }
+        Criar-Diretorio -Caminho $outputDirectory
+
+        $totalSelecionados = $numerosParaBaixar.Count
+        $labelEpisodios = if ($todosOsEpisodios) { "episodio(s)" } else { "episodio(s) solicitado(s)" }
+        Write-Log -Level Info -Message "=== $tituloSeason : $totalSelecionados $labelEpisodios de $totalNaSeason ==="
+
+        $indiceProcessado = 0
+        foreach ($epNum in $numerosParaBaixar) {
+            $indiceProcessado++; $totalEpisodios++
+            $itemEp = $mapEpisodios[[int]$epNum]
+            $episodeUrl = [string]$itemEp.Url
+            $nomeArquivo = if (-not [string]::IsNullOrWhiteSpace($OutputFile)) { $OutputFile } else { Get-NomeArquivoEpisode -Season $numeroSeason -Episode ([int]$epNum) }
+            $outputPath = Join-Path $outputDirectory $nomeArquivo
+            $nomeBase = [System.IO.Path]::GetFileNameWithoutExtension($nomeArquivo)
+            Write-Log -Level Info -Message "[$indiceProcessado/$totalSelecionados] $tituloSeason - Episodio $epNum"
+
+            if (Test-ArquivoEpisodeValido -CaminhoArquivo $outputPath) {
+                $tamanho = [math]::Round(((Get-Item -LiteralPath $outputPath).Length / 1MB), 2)
+                Write-Log -Level Info -Message "Arquivo ja existe: $outputPath ($tamanho MB). Pulando."
+                Write-Log -Level Progress -Message $nomeArquivo
+                $totalPulados++; $totalSucesso++; continue
+            }
+
+            $video = Get-MeusAnimesVideoLink -EpisodePageUrl $episodeUrl
+            if ($null -eq $video -or [string]::IsNullOrWhiteSpace($video.Url)) {
+                Write-Log -Level Warn -Message "Falha ao obter link de video para episodio $epNum ($episodeUrl)"
+                $nomesFalhas += $nomeBase; $totalFalhas++; continue
+            }
+
+            $qualidade = if ($video.Qualidade) { $video.Qualidade } else { 'Desconhecida' }
+            Write-Log -Level Info -Message "Qualidade/fonte: $qualidade ($($video.Fonte))"
+            Write-Log -Level Progress -Message $nomeArquivo
+
+            $ok = $false
+            if ($video.Tipo -eq 'Hls') {
+                $tempDirEp = Get-CaminhoDiretorioTemporario -CaminhoArquivo $outputPath
+                $nomeTs = [System.IO.Path]::GetFileNameWithoutExtension($nomeArquivo) + '.ts'
+                $tempTs = Join-Path $tempDirEp $nomeTs
+                try {
+                    Criar-Diretorio -Caminho $tempDirEp
+                    $headersHls = @{ 'User-Agent' = $FirefoxUserAgent; 'Referer' = $episodeUrl }
+                    $okHls = Processar-M3u8 -M3u8Url $video.Url -OutputPath $outputPath -TempTsPath $tempTs -UseWebClient $false -ParallelLimit $Connections -Headers $headersHls -RefererUrl $episodeUrl
+                    if ($okHls -and (Test-ArquivoEpisodeValido -CaminhoArquivo $outputPath)) { $ok = $true }
+                } catch { Write-Log -Level Warn -Message "MeusAnimes: falha no download HLS do episodio ${epNum}: $_" }
+                finally { if ((Test-Path -LiteralPath $tempDirEp) -and (-not $script:KeepTempDirEfetivo)) { Remove-Item -LiteralPath $tempDirEp -Recurse -Force -ErrorAction SilentlyContinue } }
+            } else {
+                $headersDownload = @{ 'User-Agent' = $FirefoxUserAgent }
+                $ok = Invoke-Aria2cDownload -Url $video.Url -OutputPath $outputPath -Headers $headersDownload -Connections $Connections -ChunkSize $ChunkSize
+                if (-not $ok) {
+                    Write-Log -Level Debug -Message 'MeusAnimes: aria2c indisponivel ou falhou; tentando download via PowerShell...'
+                    $ok = Download-Video-PowerShell -Url $video.Url -OutputPath $outputPath -Headers $headersDownload
+                }
+                if (-not ($ok -and (Test-ArquivoEpisodeValido -CaminhoArquivo $outputPath))) { $ok = $false }
+            }
+
+            if ($ok -and (Test-ArquivoEpisodeValido -CaminhoArquivo $outputPath)) {
+                $tamanho = [math]::Round(((Get-Item -LiteralPath $outputPath).Length / 1MB), 2)
+                Write-Log -Level Info -Message "Download concluido: $outputPath ($tamanho MB)"
+                $totalSucesso++
+            } else {
+                $nomeArquivoFalha = [System.IO.Path]::GetFileName($outputPath)
+                Write-Log -Level Warn -Message "Falha ao baixar $nomeArquivoFalha"
+                $nomesFalhas += $nomeBase
+                $totalFalhas++
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        Total             = $totalEpisodios
+        Sucesso           = $totalSucesso
+        Pulados           = $totalPulados
+        Falhas            = $totalFalhas
+        Inexistentes      = $totalInexistentes
+        NomesFalhas       = $nomesFalhas
+        NomesInexistentes = $nomesInexistentes
+    }
+}
 # ==============================================================================
 # Para adicionar um novo site (ex.: MeuSite):
 # 1) Crie funções de descoberta/extração (neste arquivo ou em animesdl.site.meusite.ps1
@@ -1678,9 +2056,9 @@ try {
     }
 
     # Etapa 22 (correção do Out-Null e lista na Etapa 23): -Season All + -Episode + -OutputFile múltiplas Seasons
-    if ($SiteResolvido -eq 'AnimesOnlineCC' -and -not [string]::IsNullOrWhiteSpace($OutputFileEfetivo) -and @($EpisodeResolvido | Where-Object { $_ -gt 0 }).Count -gt 0 -and $SeasonResolvida -ieq 'All') {
+    if (($SiteResolvido -eq 'AnimesOnlineCC' -or $SiteResolvido -eq 'MeusAnimes') -and -not [string]::IsNullOrWhiteSpace($OutputFileEfetivo) -and @($EpisodeResolvido | Where-Object { $_ -gt 0 }).Count -gt 0 -and $SeasonResolvida -ieq 'All') {
         try {
-            $Seasons = @(Obter-SeasonsEAcoes -UrlPrincipal $URL)
+            $Seasons = if ($SiteResolvido -eq 'MeusAnimes') { @(Obter-SeasonsEAcoes-MeusAnimes -UrlPrincipal $URL) } else { @(Obter-SeasonsEAcoes -UrlPrincipal $URL) }
             if ($Seasons.Count -gt 1) {
                 $continua = Confirmar-OutputFileMultiSeason -QuantidadeSeasons $Seasons.Count -Episode $EpisodeResolvido -OutputFile $OutputFileEfetivo
                 if (-not $continua) {
@@ -1709,6 +2087,12 @@ try {
             $resultado = Invoke-AnimesDigitalDownload -UrlPrincipal $URL -AnimeDir $AnimeDir -SeasonDir $SeasonDir `
                 -KeepTempDir $KeepTempDirEfetivo -ParallelLimit $ParallelLimit `
                 -Episode $EpisodeResolvido -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo -Season $SeasonNumeroParaCaminho
+        }
+        'MeusAnimes' {
+            # Download direto (Blogger ou embed MP4/HLS via serv*.meusdoramas.club), sem pasta -TEMP
+            $resultado = Invoke-MeusAnimesDownload -UrlPrincipal $URL -AnimeDir $AnimeDir `
+                -Season $SeasonResolvida -Connections $ConnectionsPerServer -ChunkSize $ChunkSize `
+                -Episode $EpisodeResolvido -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo
         }
         default {
             throw "Site não suportado no dispatch: '$SiteResolvido'."
