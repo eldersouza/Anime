@@ -129,6 +129,8 @@ Sudachi no Maoujou\
 .\animesdl.ps1 -Anime "Chainsaw Man" -URL "..." -Season 1 -OutputDir "C:\Meus Downloads\Vídeos"
 ```
 
+> Se `-OutputDir` usar uma unidade de rede mapeada (ex.: `Z:\Animes`) e o script estiver rodando em outro contexto onde essa letra não existe (ex.: como Administrador), o script tenta resolver automaticamente para o caminho UNC da unidade mapeada (`HKCU:\Network`) antes de iniciar o download.
+
 ### Remover pasta temporária
 
 ```powershell

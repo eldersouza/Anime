@@ -189,3 +189,14 @@ Perfis adicionais: JSON para a API `get-video.php` (Referer do host `serv*.meusd
 | Qualidade | Alta (1080p) | Alta (1080p+) | Alta (720p+ conforme fonte) |
 | Velocidade | Rápida | Moderada (concatenação) | Rápida |
 | Dependências | aria2c | FFmpeg + curl | aria2c + curl (FFmpeg opcional p/ HLS) |
+
+## `-OutputDir` em unidade de rede mapeada (todos os sites)
+
+Válido para AnimesOnlineCC, AnimesDigital e MeusAnimes: quando `-OutputDir` começa com letra de unidade (ex.: `-OutputDir "Z:\Animes"`), o script:
+
+1. Verifica se a unidade existe no contexto atual via `Get-CimInstance Win32_LogicalDisk`.
+2. Se existir, mantém o caminho informado.
+3. Se não existir (ex.: script executado como Administrador ou outro usuário), procura a letra nos mapeamentos de rede do perfil em `HKCU:\Network` e, quando encontrada, substitui a letra pelo `RemotePath` UNC correspondente antes do download.
+4. Sem letra de unidade (caminho UNC ou relativo), segue o processamento normal.
+
+Se a letra não for encontrada nem localmente nem em `HKCU:\Network`, um aviso é registrado no log e o caminho informado é usado como está.

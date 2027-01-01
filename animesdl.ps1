@@ -478,6 +478,83 @@ function Test-DownloadEngineCompativel {
     }
 }
 
+# Resolve -OutputDir para um caminho utilizável no contexto atual.
+# Se a letra de unidade informada não existir no perfil do usuário atual (ex.: script
+# executando como Administrador) mas estiver mapeada como unidade de rede no HKCU,
+# substitui a letra pelo caminho UNC correspondente.
+function Resolve-OutputDirEfetiva {
+    param(
+        [string]$OutputDir
+    )
+
+    if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+        return ''
+    }
+
+    $outputDirNormalizado = $OutputDir.Trim()
+    $outputDirResolvido = $outputDirNormalizado
+
+    # a) Verifica se uma letra de unidade foi fornecida no path
+    if ($outputDirNormalizado -match '^[a-zA-Z]:') {
+        $unidadeOutputDir = $Matches[0].Substring(0, 1).ToUpperInvariant()
+        $deviceId = "${unidadeOutputDir}:"
+
+        # a.1) Verifica se a unidade aparece nos discos lógicos do perfil/ambiente atual
+        $discoLocal = $null
+        try {
+            $discoLocal = Get-CimInstance -ClassName Win32_LogicalDisk -ErrorAction Stop |
+                Where-Object { $_.DeviceID -ieq $deviceId } |
+                Select-Object -First 1
+        }
+        catch {
+            Write-Log -Level Warn -Message "Nao foi possivel consultar unidades locais (Win32_LogicalDisk): $_. Tentando verificar mapeamentos de rede."
+        }
+
+        if ($null -ne $discoLocal) {
+            # a.1.1) Unidade local/perfil atual encontrada: segue processamento normal
+            Write-Log -Level Debug -Message "OutputDir usa unidade local/perfil atual '$deviceId'; mantendo caminho informado."
+        }
+        else {
+            # a.1.2) Unidade não encontrada localmente: verificar mapeamentos de rede do usuário
+            $mapeamentoRede = $null
+            try {
+                if (Test-Path -LiteralPath 'HKCU:\Network') {
+                    $mapeamentoRede = Get-ChildItem -Path 'HKCU:\Network' -ErrorAction Stop |
+                        ForEach-Object {
+                            $props = Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction Stop
+                            [pscustomobject]@{
+                                Name       = [string]$_.PSChildName
+                                RemotePath = [string]$props.RemotePath
+                            }
+                        } |
+                        Where-Object { $_.Name -ieq $unidadeOutputDir } |
+                        Select-Object -First 1
+                }
+            }
+            catch {
+                Write-Log -Level Warn -Message "Nao foi possivel consultar unidades de rede mapeadas (HKCU:\Network): $_"
+            }
+
+            if ($null -ne $mapeamentoRede -and -not [string]::IsNullOrWhiteSpace($mapeamentoRede.RemotePath)) {
+                # a.1.2.1) Unidade de rede mapeada no perfil do usuário: usar caminho UNC
+                $remotePath = $mapeamentoRede.RemotePath.TrimEnd('\')
+                $outputDirResolvido = $outputDirNormalizado -replace '^[a-zA-Z]:', $remotePath
+                Write-Log -Level Warn -Message "Unidade '$deviceId' nao foi encontrada no contexto atual, mas existe mapeamento de rede para '$remotePath'. Usando caminho UNC: $outputDirResolvido"
+            }
+            else {
+                Write-Log -Level Warn -Message "Unidade '$deviceId' informada em -OutputDir nao foi encontrada no perfil atual nem em mapeamentos de rede HKCU. O caminho sera usado como informado: $outputDirNormalizado"
+            }
+        }
+    }
+    # a.2) Sem letra de unidade: segue processamento normal
+
+    if ([System.IO.Path]::IsPathRooted($outputDirResolvido)) {
+        return $outputDirResolvido
+    }
+
+    return (Join-Path (Get-Location) $outputDirResolvido)
+}
+
 # Retorna caminhos-base. Para AnimesOnlineCC/MeusAnimes, SeasonDir é $null até a descoberta das Seasons.
 function Resolve-CaminhosBase {
     param(
@@ -538,14 +615,11 @@ try {
 
     # Etapa 21: -OutputDir é a pasta final exata (sem anexar <Anime>\Season X),
     # alinhada a tests\Test-AnimesDL-Player2.ps1 e sem criar pasta do Anime órfã.
+    # Também resolve letra de unidade de rede mapeada (HKCU\Network) para UNC quando
+    # a unidade não existe no contexto atual (ex.: execução como Administrador).
     $OutputDirEfetiva = ''
     if (-not [string]::IsNullOrWhiteSpace($OutputDir)) {
-        $OutputDirEfetiva = if ([System.IO.Path]::IsPathRooted($OutputDir)) {
-            $OutputDir
-        }
-        else {
-            Join-Path (Get-Location) $OutputDir
-        }
+        $OutputDirEfetiva = Resolve-OutputDirEfetiva -OutputDir $OutputDir
         $AnimeDir = $OutputDirEfetiva
         $SeasonDir = $OutputDirEfetiva
     }

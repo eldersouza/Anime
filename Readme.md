@@ -85,7 +85,7 @@ Uso básico do script animesdl.ps1:
 | `-Season` | string | obrigatório | Número da temporada ou "All". No AnimesDigital, a busca de episódios no site ignora o valor (usa apenas a URL), mas ele define a pasta/nome dos arquivos (ex.: `-Season 2` → `Temporada 2\S02E10.mp4`); `All` → `1` |
 | `-Site` | enum | "Auto" | `Auto` (auto-detecção pela URL), `AnimesOnlineCC`, `AnimesDigital` ou `MeusAnimes` |
 | `-Episode` | object[] | 0 | `0` = todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (ex.: `1..3`, `3..1`, `"1..3"`, `"1..3,7"`) = episódios específicos (duplicados removidos e ordenados) |
-| `-OutputDir` | string | - | Pasta final exata para saída (sem anexar `<Anime>\Temporada X`) |
+| `-OutputDir` | string | - | Pasta final exata para saída (sem anexar `<Anime>\Temporada X`). Se uma letra de unidade de rede mapeada for informada, mas não existir no contexto atual (ex.: script rodando como Administrador/outro usuário), o script tenta resolver para o caminho UNC correspondente em `HKCU:\Network` |
 | `-OutputFile` | string | - | Nome customizado do arquivo (somente nome, sem caminho; exige um único episódio em `-Episode`; `.mp4` adicionado se omitido) |
 | `-KeepTempDir` | bool | $true | Manter pasta temporária (`<Episódio>-TEMP`); ignorado no AnimesOnlineCC e no MeusAnimes (download direto, sem `-TEMP`) |
 | `-ParallelLimit` | int | 5 | Downloads paralelos máximos |

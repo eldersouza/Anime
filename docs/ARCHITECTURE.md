@@ -34,7 +34,8 @@ tests/                → Testes unitários
 │  ┌─────────────────┐  ┌─────────────────┐  ┌────────────────────┐ │
 │  │ Resolve-Dependencias │              │  │ Resolve-Caminhos   │ │
 │  │ (Chocolatey,    │  │                 │  │ Base / OutputDir   │ │
-│  │  aria2c, FFmpeg)│  │                 │  │                    │ │
+│  │  aria2c, FFmpeg)│  │                 │  │ + Resolve-Output-  │ │
+│  │                 │  │                 │  │   DirEfetiva (UNC) │ │
 │  └─────────────────┘  └─────────────────┘  └────────────────────┘ │
 │           │                                                    │    │
 │           ▼                                                    │    │
@@ -182,7 +183,7 @@ Quando o Player FHD falha:
 | Pasta Temporada | `Temporada N` (todos os sites; no AnimesDigital `N` vem de `-Season`, `All`→`1`) | `Temporada 1` / `Temporada 2` |
 | Pasta Temp | `<NomeBase>-TEMP` | `S01E01-TEMP` |
 
-`-OutputDir` substitui essas pastas pela pasta final exata informada. `-Episode` aceita `0` (todos), lista (`1,2,5`) ou faixa inclusiva (`1..3`, `"1..3"`, `"1..3,7"`), sempre deduplicada e ordenada; episódios ausentes geram aviso e contam como falha, sem criar pastas órfãs se nenhum existir.
+`-OutputDir` substitui essas pastas pela pasta final exata informada. Quando o caminho começa com letra de unidade, o script valida a unidade no contexto atual (`Get-CimInstance Win32_LogicalDisk`); se a letra não existir localmente mas houver mapeamento em `HKCU:\Network`, a letra é substituída pelo `RemotePath` UNC antes do download. `-Episode` aceita `0` (todos), lista (`1,2,5`) ou faixa inclusiva (`1..3`, `"1..3"`, `"1..3,7"`), sempre deduplicada e ordenada; episódios ausentes geram aviso e contam como falha, sem criar pastas órfãs se nenhum existir.
 
 ## Políticas
 
