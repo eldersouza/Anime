@@ -85,7 +85,7 @@ Uso básico do script animesdl.ps1:
 | `-Season` | string | obrigatório | Número da temporada ou "All". No AnimesDigital, a busca de episódios no site ignora o valor (usa apenas a URL), mas ele define a pasta/nome dos arquivos (ex.: `-Season 2` → `Temporada 2\S02E10.mp4`); `All` → `1` |
 | `-Site` | enum | "Auto" | `Auto` (auto-detecção pela URL), `AnimesOnlineCC`, `AnimesDigital` ou `MeusAnimes` |
 | `-Episode` | object[] | 0 | `0` = todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (ex.: `1..3`, `3..1`, `"1..3"`, `"1..3,7"`) = episódios específicos (duplicados removidos e ordenados) |
-| `-OutputDir` | string | - | Pasta final exata para saída (sem anexar `<Anime>\Temporada X`). Se uma letra de unidade de rede mapeada for informada, mas não existir no contexto atual (ex.: script rodando como Administrador/outro usuário), o script tenta resolver para o caminho UNC correspondente em `HKCU:\Network` |
+| `-OutputDir` | string | - | Pasta **base** para saída: o script sempre anexa `<Anime>\Temporada X` (ex.: `-OutputDir "Z:\Animes" -Anime "Bleach" -Season 1` → `Z:\Animes\Bleach\Temporada 1\`). Se omitido, usa o diretório atual como base. Se uma letra de unidade de rede mapeada for informada, mas não existir no contexto atual (ex.: script rodando como Administrador/outro usuário), o script tenta resolver para o caminho UNC correspondente em `HKCU:\Network` |
 | `-OutputFile` | string | - | Nome customizado do arquivo (somente nome, sem caminho; exige um único episódio em `-Episode`; `.mp4` adicionado se omitido) |
 | `-KeepTempDir` | bool | $true | Manter pasta temporária (`<Episódio>-TEMP`); ignorado no AnimesOnlineCC e no MeusAnimes (download direto, sem `-TEMP`) |
 | `-ParallelLimit` | int | 5 | Downloads paralelos máximos |
@@ -142,7 +142,8 @@ Uso básico do script animesdl.ps1:
 ### 5.4. Downloads Personalizados
 
 ```powershell
-# Usar pasta de saída personalizada
+# Usar pasta base de saída personalizada
+# => C:\Vídeos\Animes\My Hero Academia\Temporada 1\
 .\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesdigital.org/my-hero-academia" -Season 1 -OutputDir "C:\Vídeos\Animes"
 
 # Baixar episódio específico com engine Aria2c (quando disponível)
@@ -175,7 +176,7 @@ Ex.: Utilizando o parâmetro `-Season 2 -Episode 10..11`:
 ```
 
   - A busca/listagem de episódios no site ignora `-Season` (usa somente a URL).
-  - Com `-OutputDir`, os arquivos são salvos diretamente na pasta informada.
+  - Com `-OutputDir`, a pasta informada é a base: os arquivos são salvos em `<OutputDir>\<Anime>\Temporada N\`.
 
 ### 6.3. **MeusAnimes** (padrão, sem `-OutputDir`):
 
@@ -190,6 +191,8 @@ Mesmo padrão do AnimesOnlineCC: `<Anime>\Temporada N\S{NN}E<Episódio>.mp4`, on
 ```
 
 > O número `<Episódio>` é o número real do episódio no site (ex.: One Piece → `S01E1180.mp4`).
+
+> Com `-OutputDir`, a estrutura `<Anime>\Temporada N\` é mantida dentro da pasta base informada, nos três sites.
 
 ## 7. Funcionalidades
 

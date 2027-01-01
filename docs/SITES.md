@@ -48,7 +48,7 @@ Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
 - `-Season` com número não existente: Erro com lista de temporadas disponíveis
 - `-Episode`: `0` (padrão) baixa todos; `N`, `N,M,...` ou faixa inclusiva `A..B` (`1..3`, `"1..3"`) usa **índice sequencial por Season**. Duplicados são removidos e ordenados; `0` não pode ser misturado com números. Episódios inexistentes geram aviso e são contabilizados como falha; se nenhum dos solicitados existir, nenhuma pasta é criada
 - Com `-Season All` + `-Episode N` + `-OutputFile` e mais de uma Season, pede confirmação `Yes/No` antes do download (todos os arquivos terão o mesmo nome)
-- Pasta padrão: `<Anime>\Temporada X\S{Season:D2}E{Episode:D2}.mp4` (com `-OutputDir`, salva direto na pasta informada)
+- Pasta padrão: `<Anime>\Temporada X\S{Season:D2}E{Episode:D2}.mp4` (com `-OutputDir`, salva em `<OutputDir>\<Anime>\Temporada X\`)
 
 ---
 
@@ -117,7 +117,7 @@ Quando não há playlist m3u8 disponível:
 
 - AnimesDigital não diferencia temporadas na página: a **busca/listagem de episódios ignora `-Season`** (usa apenas a URL informada)
 - `-Season` é usado exclusivamente para **pasta e nomeação dos arquivos**: inteiro positivo `N` → `<Anime>\Temporada N\S{N:D2}E{Episode:D2}.mp4`; `-Season All` → fallback para `1` (com aviso), gravando em `<Anime>\Temporada 1\S01E{Episode:D2}.mp4`
-- Exemplo: `-Season 2 -Episode 10..11` → `Temporada 2\S02E10.mp4` e `Temporada 2\S02E11.mp4` (ou direto na pasta exata de `-OutputDir`, mantendo os nomes `S02E...`)
+- Exemplo: `-Season 2 -Episode 10..11` → `Temporada 2\S02E10.mp4` e `Temporada 2\S02E11.mp4` (com `-OutputDir "Z:\Animes"`: `Z:\Animes\<Anime>\Temporada 2\S02E10.mp4` e `S02E11.mp4`)
 - `-Episode`: `0` (padrão) baixa todos (descobre todas as páginas); `N`, `N,M,...` ou faixa inclusiva `A..B` (`1..3`, `"1..3"`) filtra pelo **número real do episódio** e baixa imediatamente os episódios encontrados em cada página, encerrando a paginação assim que todos os solicitados forem processados (sem consultar páginas restantes). Duplicados são removidos e ordenados; ausentes geram aviso e são contabilizados como `Inexistentes`; se nenhum existir, nenhuma pasta é criada
 - A pasta `<NomeBaseDoEpisode>-TEMP` segue `MEMORY.md` e `-KeepTempDir` (padrão `$true`: mantém)
 
@@ -171,7 +171,7 @@ Perfis adicionais: JSON para a API `get-video.php` (Referer do host `serv*.meusd
 - Mesmo modelo do AnimesOnlineCC: `-Season N` baixa apenas a temporada N; `-Season All` baixa todas as temporadas da URL
 - `-Episode` usa o **número real do episódio** (como exibido/listado no site via `numerando`/texto), **não** o índice sequencial — necessário por causa das listas esparsas e dos slugs inconsistentes
 - Episódios solicitados e não encontrados são reportados como `Inexistentes` no resumo, sem criar pastas órfãs
-- Pasta padrão: `<Anime>\Temporada X\S{Season:D2}E{Episode real}.mp4` (com `-OutputDir`, salva direto na pasta informada)
+- Pasta padrão: `<Anime>\Temporada X\S{Season:D2}E{Episode real}.mp4` (com `-OutputDir`, salva em `<OutputDir>\<Anime>\Temporada X\`)
 - **Sem pasta `-TEMP`**: `-KeepTempDir` é ignorado (download direto)
 
 ---
@@ -192,7 +192,7 @@ Perfis adicionais: JSON para a API `get-video.php` (Referer do host `serv*.meusd
 
 ## `-OutputDir` em unidade de rede mapeada (todos os sites)
 
-Válido para AnimesOnlineCC, AnimesDigital e MeusAnimes: quando `-OutputDir` começa com letra de unidade (ex.: `-OutputDir "Z:\Animes"`), o script:
+Válido para AnimesOnlineCC, AnimesDigital e MeusAnimes. Em todos os sites, `-OutputDir` é a **pasta base** e o destino final é sempre `<OutputDir>\<Anime>\Temporada N\`. Quando `-OutputDir` começa com letra de unidade (ex.: `-OutputDir "Z:\Animes"`), o script:
 
 1. Verifica se a unidade existe no contexto atual via `Get-CimInstance Win32_LogicalDisk`.
 2. Se existir, mantém o caminho informado.

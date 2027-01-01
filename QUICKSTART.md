@@ -125,7 +125,8 @@ Sudachi no Maoujou\
 ### Pasta de saída personalizada
 
 ```powershell
-# Salvar em pasta diferente
+# Usar outra pasta base (o script cria <Anime>\Temporada N dentro dela)
+# => C:\Meus Downloads\Vídeos\Chainsaw Man\Temporada 1\
 .\animesdl.ps1 -Anime "Chainsaw Man" -URL "..." -Season 1 -OutputDir "C:\Meus Downloads\Vídeos"
 ```
 

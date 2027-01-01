@@ -24,7 +24,9 @@
     usa índice sequencial por Season. Para AnimesDigital, usa o número real do episódio. Quando
     alguns números não existem, baixa os existentes e avisa os ausentes; se nenhum existir, não cria pastas.
 .PARAMETER OutputDir
-    Pasta personalizada para salvamento dos arquivos. Se omitido, usa padrão: <Anime>/Season X/
+    Pasta BASE personalizada para salvamento dos arquivos. O script sempre anexa
+    <Anime>\Temporada X ao caminho informado (ex.: -OutputDir "Z:\Animes" -Anime "Bleach"
+    -Season 1 => "Z:\Animes\Bleach\Temporada 1\"). Se omitido, usa o diretório atual como base.
 .PARAMETER OutputFile
     Nome customizado do arquivo final (apenas com um único número em -Episode). Substitui padrão S01E01.mp4.
 .PARAMETER KeepTempDir
@@ -59,7 +61,8 @@
     .\animesdl.ps1 -Anime "Bleach" -URL "https://animesonlinecc.to/bleach" -Season 1 -Episode 1..3 -LogLevel Debug
 
 .EXAMPLE
-    # Download com pasta de saída personalizada e limite de paralelismo
+    # Download com pasta base de saída personalizada e limite de paralelismo
+    # => C:\Vídeos\Studies\My Hero Academia\Temporada 1\
     .\animesdl.ps1 -Anime "My Hero Academia" -URL "https://animesdigital.org/my-hero-academia" -Season 1 -ParallelLimit 3 -OutputDir "C:\Vídeos\Studies"
 
 .EXAMPLE
@@ -114,7 +117,7 @@ param(
     [object[]]$Episode = @(0), # 0 = todos; N, N,M,... ou faixa A..B (array nativo ou string; Etapas 21, 23 e 24)
 
     [Parameter(Mandatory = $false)]
-    [string]$OutputDir,    # Pasta final exata dos arquivos (Etapa 21)
+    [string]$OutputDir,    # Pasta BASE de saída; o script anexa <Anime>\Temporada X
 
     [Parameter(Mandatory = $false)]
     [string]$OutputFile         # Nome do arquivo final (Etapa 22; somente com -Episode)
@@ -591,6 +594,36 @@ function Resolve-CaminhosBase {
     }
 }
 
+# Reaplica a regra de -OutputDir no contexto de um módulo (chamada direta):
+# -OutputDir é pasta BASE, logo o destino final é <OutputDir>\<Anime>\Temporada N.
+# O nome do Anime é obtido da folha de $AnimeDir, que já foi resolvido pelo chamador.
+function Resolve-DiretoriosModulo {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$AnimeDir,
+
+        [string]$SeasonDir = '',
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('AnimesOnlineCC', 'AnimesDigital', 'MeusAnimes')]
+        [string]$Site,
+
+        [int]$SeasonNumero = 1,
+
+        [string]$OutputDir = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+        return [pscustomobject]@{
+            AnimeDir  = $AnimeDir
+            SeasonDir = $SeasonDir
+        }
+    }
+
+    $nomeAnime = Split-Path -Path $AnimeDir -Leaf
+    return Resolve-CaminhosBase -BaseDir $OutputDir -Anime $nomeAnime -Site $Site -SeasonNumero $SeasonNumero
+}
+
 # ------------------------------------------------------------------------------
 # Aplicação da resolução de parâmetros (somente cálculo local, sem rede/downloads)
 # ------------------------------------------------------------------------------
@@ -608,21 +641,21 @@ try {
 
     Test-DownloadEngineCompativel -Site $SiteResolvido -DownloadEngine $DownloadEngine
 
-    $SeasonNumeroParaCaminho = if ($SeasonResolvida -eq 'All') { 1 } else { [int]$SeasonResolvida }
-    $CaminhosBase = Resolve-CaminhosBase -BaseDir $BaseDir -Anime $Anime -Site $SiteResolvido -SeasonNumero $SeasonNumeroParaCaminho
-    $AnimeDir = $CaminhosBase.AnimeDir
-    $SeasonDir = $CaminhosBase.SeasonDir
-
-    # Etapa 21: -OutputDir é a pasta final exata (sem anexar <Anime>\Season X),
-    # alinhada a tests\Test-AnimesDL-Player2.ps1 e sem criar pasta do Anime órfã.
+    # -OutputDir é a pasta BASE dos downloads: o script SEMPRE anexa <Anime>\Temporada N,
+    # mantendo a estrutura padrão exigida pelo MEMORY.md (ex.: Z:\Animes\Bleach\Temporada 1\).
     # Também resolve letra de unidade de rede mapeada (HKCU\Network) para UNC quando
     # a unidade não existe no contexto atual (ex.: execução como Administrador).
     $OutputDirEfetiva = ''
+    $BaseDirEfetivo = $BaseDir
     if (-not [string]::IsNullOrWhiteSpace($OutputDir)) {
         $OutputDirEfetiva = Resolve-OutputDirEfetiva -OutputDir $OutputDir
-        $AnimeDir = $OutputDirEfetiva
-        $SeasonDir = $OutputDirEfetiva
+        $BaseDirEfetivo = $OutputDirEfetiva
     }
+
+    $SeasonNumeroParaCaminho = if ($SeasonResolvida -eq 'All') { 1 } else { [int]$SeasonResolvida }
+    $CaminhosBase = Resolve-CaminhosBase -BaseDir $BaseDirEfetivo -Anime $Anime -Site $SiteResolvido -SeasonNumero $SeasonNumeroParaCaminho
+    $AnimeDir = $CaminhosBase.AnimeDir
+    $SeasonDir = $CaminhosBase.SeasonDir
 }
 catch {
     Write-Log -Level Fatal -Message "Falha na validação dos parâmetros: $_"
@@ -886,7 +919,7 @@ function Invoke-AnimesOnlineCcDownload {
 
         [int[]]$Episode = @(0),    # Etapa 23: 0 = todos; N, N,M,... = episódios selecionados
 
-        [string]$OutputDir = '',  # Etapa 21: pasta final exata (ou '' para padrão)
+        [string]$OutputDir = '',  # Pasta BASE (ou '' para usar $AnimeDir já resolvido)
 
         [string]$OutputFile = ''     # Etapa 22: nome do arquivo final (ou '' para padrão)
     )
@@ -900,6 +933,10 @@ function Invoke-AnimesOnlineCcDownload {
     if ($selecionadas.Count -eq 0) {
         throw "Nenhuma Temporada corresponde a '$Season' na URL informada ($UrlPrincipal)."
     }
+
+    # -OutputDir é pasta BASE: <OutputDir>\<Anime>\Temporada N (sempre preserva <Anime>)
+    $diretorios = Resolve-DiretoriosModulo -AnimeDir $AnimeDir -SeasonDir '' -Site 'AnimesOnlineCC' -SeasonNumero 1 -OutputDir $OutputDir
+    $AnimeDir = $diretorios.AnimeDir
 
     $episodiosDesejados = @($Episode | Sort-Object -Unique)
     $todosOsEpisodios = $episodiosDesejados.Count -eq 1 -and [int]$episodiosDesejados[0] -eq 0
@@ -948,14 +985,9 @@ function Invoke-AnimesOnlineCcDownload {
 
     foreach ($temp in $selecionadas) {
         $numero = [int]$temp.Numero
-        # Etapa 21: com -OutputDir e Temporada única, grava direto na pasta informada;
-        # com -Season All usa subpastas "Temporada N" para evitar colisão de nomes.
-        $SeasonDir = if (-not [string]::IsNullOrWhiteSpace($OutputDir) -and $Season -ne 'All') {
-            $OutputDir
-        }
-        else {
-            Join-Path $AnimeDir ("Temporada $numero")
-        }
+        # Sempre usa <Anime>\Temporada N (também com -Season All e -OutputDir,
+        # evitando colisão de nomes entre Temporadas e preservando a estrutura padrão).
+        $SeasonDir = Join-Path $AnimeDir ("Temporada $numero")
         $Episodes = @($temp.Episodes)
         $qtdEpisodes = $Episodes.Count
 
@@ -1562,21 +1594,23 @@ function Invoke-AnimesDigitalDownload {
 
         [int[]]$Episode = @(0),    # Etapa 23: 0 = todos; N, N,M,... = episódios selecionados
 
-        [string]$OutputDir = '', # Etapa 21: pasta final exata (ou '' para padrão)
+        [string]$OutputDir = '', # Pasta BASE (ou '' para usar $AnimeDir/$SeasonDir já resolvidos)
 
         [string]$OutputFile = '',     # Etapa 22: nome do arquivo final (ou '' para padrão)
 
         [int]$Season = 1 # Usado apenas para nomeação/pasta (a busca no site ignora a Season)
     )
 
+    # -OutputDir é pasta BASE: <OutputDir>\<Anime>\Temporada N (sempre preserva <Anime>)
+    $diretorios = Resolve-DiretoriosModulo -AnimeDir $AnimeDir -SeasonDir $SeasonDir -Site 'AnimesDigital' -SeasonNumero $Season -OutputDir $OutputDir
+
     $desejados = @($Episode | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
-    $destinoDir = if ([string]::IsNullOrWhiteSpace($OutputDir)) { $SeasonDir } else { $OutputDir }
+    $destinoDir = $diretorios.SeasonDir
 
     # Estado mutável compartilhado entre o callback de paginação e o fluxo completo
     $estado = @{
-        AnimeDir          = $AnimeDir
+        AnimeDir          = $diretorios.AnimeDir
         DestinoDir        = $destinoDir
-        OutputDir         = $OutputDir
         OutputFile        = $OutputFile
         Season            = $Season
         ParallelLimit     = $ParallelLimit
@@ -1596,9 +1630,7 @@ function Invoke-AnimesDigitalDownload {
         param($item, $indice, $totalItens, $estadoLocal)
 
         if (-not $estadoLocal.DiretoriosCriados) {
-            if ([string]::IsNullOrWhiteSpace($estadoLocal.OutputDir)) {
-                [void](Criar-Diretorio -Caminho $estadoLocal.AnimeDir)
-            }
+            [void](Criar-Diretorio -Caminho $estadoLocal.AnimeDir)
             [void](Criar-Diretorio -Caminho $estadoLocal.DestinoDir)
             $estadoLocal.DiretoriosCriados = $true
         }
@@ -1670,7 +1702,7 @@ function Invoke-AnimesDigitalDownload {
         if ($ausentes.Count -gt 0) {
             Write-Log -Level Warn -Message "AnimesDigital: episódio(s) $(Format-Episodes -Episode $ausentes) não encontrado(s) na URL informada ($UrlPrincipal); ignorando."
             foreach ($ep in $ausentes) {
-                $nomesInexistentes += [System.IO.Path]::GetFileNameWithoutExtension((Get-CaminhoEpisodeAnimesDigital -SeasonDir $SeasonDir -Episode ([int]$ep) -Season $Season))
+                $nomesInexistentes += [System.IO.Path]::GetFileNameWithoutExtension((Get-CaminhoEpisodeAnimesDigital -SeasonDir $destinoDir -Episode ([int]$ep) -Season $Season))
             }
             $inexistentes += $ausentes.Count
             $estado.Total += $ausentes.Count
@@ -1938,6 +1970,9 @@ function Invoke-MeusAnimesDownload {
     $selecionadas = @(Filtrar-Seasons -Seasons $Seasons -Season $Season)
     if ($selecionadas.Count -eq 0) { throw "Nenhuma temporada corresponde a '$Season' na URL informada ($UrlPrincipal)." }
 
+    # -OutputDir é pasta BASE: <OutputDir>\<Anime>\Temporada N (sempre preserva <Anime>)
+    $AnimeDir = (Resolve-DiretoriosModulo -AnimeDir $AnimeDir -SeasonDir '' -Site 'MeusAnimes' -SeasonNumero 1 -OutputDir $OutputDir).AnimeDir
+
     $episodiosDesejados = @($Episode | Sort-Object -Unique)
     $todosOsEpisodios = $episodiosDesejados.Count -eq 1 -and [int]$episodiosDesejados[0] -eq 0
     if (-not $todosOsEpisodios) { $episodiosDesejados = @($episodiosDesejados | Where-Object { [int]$_ -gt 0 } | Sort-Object -Unique) }
@@ -1971,7 +2006,7 @@ function Invoke-MeusAnimesDownload {
 
         if ($totalNaSeason -eq 0 -and $todosOsEpisodios) { Write-Log -Level Warn -Message "Nenhum episodio encontrado na $tituloSeason."; continue }
 
-        $outputDirectory = if (-not [string]::IsNullOrWhiteSpace($OutputDir)) { $OutputDir } else { Join-Path $AnimeDir "Temporada $numeroSeason" }
+        $outputDirectory = Join-Path $AnimeDir "Temporada $numeroSeason"
         Criar-Diretorio -Caminho $outputDirectory
 
         $totalSelecionados = $numerosParaBaixar.Count
@@ -2076,9 +2111,11 @@ function Invoke-MeusAnimesDownload {
 #    - case no dispatch da orquestração principal abaixo.
 # 4) Saída: sempre S{Season:D2}E{Episode:D2}.mp4 (Get-NomeArquivoEpisode).
 # 5) -KeepTempDir: só afeta fluxos com segmentos/HLS; downloads diretos não criam -TEMP.
-# 6) -Episode / -OutputDir (Etapas 21 e 23): opcionais, propagados pelo dispatch a
-#    ambos os módulos; módulos novos devem aceitá-los (padrão @(0) e '') para reuso,
-#    tratando 0 como "todos" e listas [int[]] como seleção de episódios.
+# 6) -Episode / -OutputDir: opcionais; -OutputDir é pasta BASE e já é aplicado na
+#    resolução de $AnimeDir/$SeasonDir (anexando <Anime>\Temporada N), de modo que o
+#    dispatch passa apenas os caminhos resolvidos; módulos novos devem aceitar
+#    -Episode (padrão @(0), 0="todos" e listas [int[]]) e, se suportarem -OutputDir,
+#    tratá-lo como pasta BASE via Resolve-DiretoriosModulo.
 
 # ------------------------------------------------------------------------------
 # ORQUESTRAÇÃO PRINCIPAL (Etapa 17)
@@ -2123,7 +2160,7 @@ try {
     Write-Log -Level Info -Message "Site: $SiteResolvido | Anime: $Anime | URL: $URL"
     Write-Log -Level Info -Message "Temporada: $SeasonResolvida | Episódio(s): $(Format-Episodes -Episode $EpisodeResolvido) (0=todos) | KeepTempDir efetivo: $KeepTempDirEfetivo | ParallelLimit: $ParallelLimit | DownloadEngine: $DownloadEngine"
     if (-not [string]::IsNullOrWhiteSpace($OutputDirEfetiva)) {
-        Write-Log -Level Info -Message "Diretório de saída customizado: $OutputDirEfetiva"
+        Write-Log -Level Info -Message "Diretório base de saída customizado: $OutputDirEfetiva (destino: $AnimeDir)"
     }
     if (-not [string]::IsNullOrWhiteSpace($OutputFileEfetivo)) {
         Write-Log -Level Info -Message "Nome de arquivo de saída customizado: $OutputFileEfetivo"
@@ -2147,26 +2184,27 @@ try {
 
     # Estrutura de diretórios: criada pelos módulos SOMENTE após confirmar que a
     # Season/conteúdo solicitado existe (evita criar pasta do Anime em falhas de validação).
+    # -OutputDir já foi aplicado em $AnimeDir/$SeasonDir (pasta base + <Anime>\Temporada N).
     $resultado = $null
     switch ($SiteResolvido) {
         'AnimesOnlineCC' {
             # KeepTempDir não tem efeito (download direto, sem -TEMP)
             $resultado = Invoke-AnimesOnlineCcDownload -UrlPrincipal $URL -AnimeDir $AnimeDir `
                 -Season $SeasonResolvida -Connections $ConnectionsPerServer -ChunkSize $ChunkSize `
-                -Episode $EpisodeResolvido -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo
+                -Episode $EpisodeResolvido -OutputFile $OutputFileEfetivo
         }
         'AnimesDigital' {
             # Fluxo HLS/Segments; -KeepTempDir padrão mantém <SxxExx>-TEMP
             # -Season é usado para nomeação/pasta; a busca/listagem no site ignora a Season.
             $resultado = Invoke-AnimesDigitalDownload -UrlPrincipal $URL -AnimeDir $AnimeDir -SeasonDir $SeasonDir `
                 -KeepTempDir $KeepTempDirEfetivo -ParallelLimit $ParallelLimit `
-                -Episode $EpisodeResolvido -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo -Season $SeasonNumeroParaCaminho
+                -Episode $EpisodeResolvido -OutputFile $OutputFileEfetivo -Season $SeasonNumeroParaCaminho
         }
         'MeusAnimes' {
             # Download direto (Blogger ou embed MP4/HLS via serv*.meusdoramas.club), sem pasta -TEMP
             $resultado = Invoke-MeusAnimesDownload -UrlPrincipal $URL -AnimeDir $AnimeDir `
                 -Season $SeasonResolvida -Connections $ConnectionsPerServer -ChunkSize $ChunkSize `
-                -Episode $EpisodeResolvido -OutputDir $OutputDirEfetiva -OutputFile $OutputFileEfetivo
+                -Episode $EpisodeResolvido -OutputFile $OutputFileEfetivo
         }
         default {
             throw "Site não suportado no dispatch: '$SiteResolvido'."
